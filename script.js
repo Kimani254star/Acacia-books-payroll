@@ -821,21 +821,10 @@ function renderNav(){
   const el = document.getElementById('navPrimary');
   let html='';
   NAV.forEach((group, index)=>{
-    if(group.collapsible){
-      const active = group.items.some(it=>ui.view===it.id);
-      const expanded = payrollHubExpanded || active;
-      html += `<button type="button" class="navitem nav-parent ${expanded?'expanded':''}" aria-expanded="${expanded}" onclick="togglePayrollHub()"><span class="ico">💵</span><span class="nav-parent-label">${group.sec}</span><span class="nav-chevron">${expanded?'▾':'▸'}</span></button>`;
-      html += `<div class="nav-submenu ${expanded?'open':''}" id="payrollHubSubmenu">`;
-      group.items.forEach(it=>{
-        html += `<div class="navitem subitem ${ui.view===it.id?'active':''}" onclick="goTo('${it.id}')"><span class="ico">${it.ico}</span>${it.label}</div>`;
-      });
-      html += `</div>`;
-    } else {
       if(group.sec) html += `<div class="grp-label">${group.sec}</div>`;
       group.items.forEach(it=>{
         html += `<div class="navitem ${ui.view===it.id?'active':''}" onclick="goTo('${it.id}')"><span class="ico">${it.ico}</span>${it.label}</div>`;
       });
-    }
   });
   el.innerHTML = html;
 }
