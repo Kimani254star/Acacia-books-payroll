@@ -805,12 +805,12 @@ const NAV = [
   {sec:'Payroll Hub', items:[
     {id:'employees', label:'Employees', ico:'👥'},
     {id:'allowances', label:'Earnings & Allowances', ico:'＋'},
-    {id:'runpayroll', label:'Earnings & Deductions', ico:'🧮'},
+    {id:'runpayroll', label:'Gross Pay & Deductions', ico:'🧮'},
     {id:'attendance', label:'Attendance & Leave', ico:'◷'},
     {id:'payslips', label:'Payslip Generation', ico:'▤'},
-    {id:'taxes', label:'Statutories', ico:'§'},
-    {id:'reports', label:'Payroll Reports', ico:'▦'},
-    {id:'integrations', label:'Integrations', ico:'⇄'},
+    {id:'taxes', label:'Statutory Deductions', ico:'§'},
+    {id:'reports', label:'Payroll Summary Reports', ico:'▦'},
+    {id:'integrations', label:'Bank Integration', ico:'⇄'},
   ]},
   {sec:'', items:[ {id:'settings', label:'Settings', ico:'⚙'} ]},
 ];
@@ -897,11 +897,15 @@ function ytdTotals(){
 }
 
 
+function viewGrossPayAndDeductions(){
+  return viewRunPayroll() + '<div class="module-divider" style="margin:28px 0;border-top:1px solid var(--line);"></div>' + viewDeductions();
+}
+
 function renderAll(){
   renderNav();
   const v = document.getElementById('view');
   const renderers = {
-    dashboard: viewDashboard, employees: viewEmployees, runpayroll: viewRunPayroll,
+    dashboard: viewDashboard, employees: viewEmployees, runpayroll: viewGrossPayAndDeductions,
     payruns: viewPayRuns, payslips: viewPayslips, allowances: viewAllowances,
     deductions: viewDeductions, attendance: viewAttendance, integrations: viewIntegrations, taxes: viewTaxes, reports: viewReports, settings: viewSettings
   };
