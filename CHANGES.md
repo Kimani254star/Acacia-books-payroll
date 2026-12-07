@@ -1,0 +1,10 @@
+# Acacia Payroll changes (7 Dec 2026)
+
+- Home page: removed the embedded landing page from acacia-books.vercel.app (404 DEPLOYMENT_NOT_FOUND). The app's own home page with Log in / Create account shows instead. The Supabase connection is untouched.
+- New Payroll Dashboard in the same format as the Inventory and CRM dashboards: greeting, 7D / 30D / 90D / 12M / Custom range (starts on 12M, as pay runs are monthly), Export (pay runs in the period as CSV) and Run payroll buttons, lime Gross payroll card, Active employees, Net pay (with trend line) and Statutory dues cards, Payroll cost chart (this period vs previous), dark Payroll by department panel with a "Payroll ready" % (employees with bank details and KRA PIN), Needs attention, Recent pay runs, Top earners, Operations overview and Quick actions.
+- The old dashboard code is kept in script.js as a fallback (viewDashboardClassic) and is only used if acacia-pdash.js fails to load.
+- Sidebar text: the Appearance sidebar text colour (or the automatic dark/light one) now overrides other stylesheet colours, so a light sidebar no longer shows pale, unreadable menu text.
+- Files changed: index.html, script.js (dashboard hook), acacia-appearance.js, sw.js (cache v2). New: acacia-pdash.js.
+- Employees, Run payroll, Pay runs, Payslips, Statutories, Reports, Settings are untouched.
+- Not tested against a live Supabase company: open the dashboard with real pay runs before deploying.
+- The sidebar Meet shortcut (acacia-meet.vercel.app) and the Inventory shortcut (inventory-navy-zeta.vercel.app) point at Vercel addresses; if either shows the same 404, tell me and I will repoint it.

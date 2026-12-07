@@ -801,47 +801,48 @@ function sumRun(lines){
    NAVIGATION
    ========================================================================= */
 const NAV = [
-  {sec:'', items:[
-    {id:'dashboard', label:'Dashboard', ico:'📊'},
+  {sec:'', items:[ {id:'dashboard', label:'Dashboard Hub', ico:'📊'} ]},
+  {sec:'Payroll Hub', collapsible:true, items:[
     {id:'employees', label:'Employees', ico:'👥'},
-    {id:'runpayroll', label:'Payroll Processing', ico:'🧮'},
-    {id:'payruns', label:'Pay Runs & Approvals', ico:'✓'},
-    {id:'payslips', label:'Payslips', ico:'▤'},
-    {id:'reports', label:'Payroll Reports', ico:'▦'},
     {id:'allowances', label:'Earnings & Allowances', ico:'＋'},
-    {id:'deductions', label:'Deductions', ico:'−'},
+    {id:'runpayroll', label:'Earnings & Deductions', ico:'🧮'},
     {id:'attendance', label:'Attendance & Leave', ico:'◷'},
+    {id:'payslips', label:'Payslip Generation', ico:'▤'},
     {id:'taxes', label:'Statutories', ico:'§'},
+    {id:'reports', label:'Payroll Reports', ico:'▦'},
     {id:'integrations', label:'Integrations', ico:'⇄'},
-    {id:'settings', label:'Settings', ico:'⚙'}
-  ]}
+  ]},
+  {sec:'', items:[ {id:'settings', label:'Settings', ico:'⚙'} ]},
 ];
+let payrollHubExpanded = false;
+
 function renderNav(){
   const el = document.getElementById('navPrimary');
   let html='';
-  NAV.forEach(group=>{
-    if(group.sec) html += `<div class="grp-label">${group.sec}</div>`;
-    group.items.forEach(it=>{
-      html += `<div class="navitem ${ui.view===it.id?'active':''}" onclick="goTo('${it.id}')"><span class="ico">${it.ico}</span>${it.label}</div>`;
-    });
+  NAV.forEach((group, index)=>{
+    if(group.collapsible){
+      const active = group.items.some(it=>ui.view===it.id);
+      const expanded = payrollHubExpanded || active;
+      html += `<button type="button" class="navitem nav-parent ${expanded?'expanded':''}" aria-expanded="${expanded}" onclick="togglePayrollHub()"><span class="ico">💵</span><span class="nav-parent-label">${group.sec}</span><span class="nav-chevron">${expanded?'▾':'▸'}</span></button>`;
+      html += `<div class="nav-submenu ${expanded?'open':''}" id="payrollHubSubmenu">`;
+      group.items.forEach(it=>{
+        html += `<div class="navitem subitem ${ui.view===it.id?'active':''}" onclick="goTo('${it.id}')"><span class="ico">${it.ico}</span>${it.label}</div>`;
+      });
+      html += `</div>`;
+    } else {
+      if(group.sec) html += `<div class="grp-label">${group.sec}</div>`;
+      group.items.forEach(it=>{
+        html += `<div class="navitem ${ui.view===it.id?'active':''}" onclick="goTo('${it.id}')"><span class="ico">${it.ico}</span>${it.label}</div>`;
+      });
+    }
   });
   el.innerHTML = html;
 }
-function goTo(view){ ui.view = view; renderAll(); closeGlobalSearch(); window.scrollTo(0,0); closeMobileNav(); }
-function toggleMobileNav(){
-  const sb=document.getElementById('sidebar'), ov=document.getElementById('mobileNavOverlay');
-  if(!sb) return;
-  const open=!sb.classList.contains('mobile-open');
-  sb.classList.toggle('mobile-open',open);
-  if(ov) ov.classList.toggle('open',open);
-  document.body.classList.toggle('nav-drawer-open',open);
+function togglePayrollHub(){
+  payrollHubExpanded = !payrollHubExpanded;
+  renderNav();
 }
-function closeMobileNav(){
-  const sb=document.getElementById('sidebar'), ov=document.getElementById('mobileNavOverlay');
-  if(sb) sb.classList.remove('mobile-open');
-  if(ov) ov.classList.remove('open');
-  document.body.classList.remove('nav-drawer-open');
-}
+function goTo(view){ ui.view = view; renderAll(); closeGlobalSearch(); window.scrollTo(0,0); }
 
 /* ---------------------------- Global search ---------------------------- */
 function handleGlobalSearch(q){
@@ -948,7 +949,8 @@ function deltaHTML(cur, prev){
   const up = pct>0;
   return `<div class="delta ${up?'up':'down'}">${up?'▲':'▼'} ${Math.abs(pct).toFixed(1)}% vs last run</div>`;
 }
-function viewDashboard(){
+function viewDashboard(){ return (typeof window.payDash==='function') ? window.payDash() : viewDashboardClassic(); }
+function viewDashboardClassic(){
   const activeEmployees = state.employees.filter(e=>e.status==='Active');
   const runs = [...state.payRuns].sort((a,b)=>b.createdAt-a.createdAt);
   const latest = runs[0];
