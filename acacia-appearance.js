@@ -73,8 +73,6 @@
     if (tx) {
       out.push(SB + "," + SB + " *:not(svg):not(svg *){color:" + tx + " !important;}");
       out.push(RB.split(",").map(function (x) { x = x.trim(); return x + "," + x + " *:not(svg):not(svg *):not(#acxsbBadge)"; }).join(",") + "{color:" + tx + " !important;}");
-      /* app stylesheets may colour the sidebar buttons more specifically, so match that priority */
-      out.push(IT.split(",").map(function (x) { return "html body " + x.trim() + ",html body " + x.trim() + ".active"; }).join(",") + "{color:" + tx + " !important;}");
       out.push(SB + " .disabled{opacity:.5;}");
       out.push(sel(RBI) + "{background:transparent !important;}");
       out.push(sel(RBI, ":hover") + "," + sel(RBI, ".on") + "{background:color-mix(in srgb," + tx + " 18%,transparent) !important;}");

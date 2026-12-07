@@ -802,7 +802,7 @@ function sumRun(lines){
    ========================================================================= */
 const NAV = [
   {sec:'', items:[ {id:'dashboard', label:'Dashboard Hub', ico:'📊'} ]},
-  {sec:'Payroll Hub', collapsible:true, items:[
+  {sec:'Payroll Hub', items:[
     {id:'employees', label:'Employees', ico:'👥'},
     {id:'allowances', label:'Earnings & Allowances', ico:'＋'},
     {id:'runpayroll', label:'Earnings & Deductions', ico:'🧮'},
@@ -814,33 +814,16 @@ const NAV = [
   ]},
   {sec:'', items:[ {id:'settings', label:'Settings', ico:'⚙'} ]},
 ];
-let payrollHubExpanded = false;
-
 function renderNav(){
   const el = document.getElementById('navPrimary');
   let html='';
-  NAV.forEach((group, index)=>{
-    if(group.collapsible){
-      const active = group.items.some(it=>ui.view===it.id);
-      const expanded = payrollHubExpanded || active;
-      html += `<button type="button" class="navitem nav-parent ${expanded?'expanded':''}" aria-expanded="${expanded}" onclick="togglePayrollHub()"><span class="ico">💵</span><span class="nav-parent-label">${group.sec}</span><span class="nav-chevron">${expanded?'▾':'▸'}</span></button>`;
-      html += `<div class="nav-submenu ${expanded?'open':''}" id="payrollHubSubmenu">`;
-      group.items.forEach(it=>{
-        html += `<div class="navitem subitem ${ui.view===it.id?'active':''}" onclick="goTo('${it.id}')"><span class="ico">${it.ico}</span>${it.label}</div>`;
-      });
-      html += `</div>`;
-    } else {
-      if(group.sec) html += `<div class="grp-label">${group.sec}</div>`;
-      group.items.forEach(it=>{
-        html += `<div class="navitem ${ui.view===it.id?'active':''}" onclick="goTo('${it.id}')"><span class="ico">${it.ico}</span>${it.label}</div>`;
-      });
-    }
+  NAV.forEach(group=>{
+    if(group.sec) html += `<div class="grp-label">${group.sec}</div>`;
+    group.items.forEach(it=>{
+      html += `<div class="navitem ${ui.view===it.id?'active':''}" onclick="goTo('${it.id}')"><span class="ico">${it.ico}</span>${it.label}</div>`;
+    });
   });
   el.innerHTML = html;
-}
-function togglePayrollHub(){
-  payrollHubExpanded = !payrollHubExpanded;
-  renderNav();
 }
 function goTo(view){ ui.view = view; renderAll(); closeGlobalSearch(); window.scrollTo(0,0); }
 
@@ -949,8 +932,7 @@ function deltaHTML(cur, prev){
   const up = pct>0;
   return `<div class="delta ${up?'up':'down'}">${up?'▲':'▼'} ${Math.abs(pct).toFixed(1)}% vs last run</div>`;
 }
-function viewDashboard(){ return (typeof window.payDash==='function') ? window.payDash() : viewDashboardClassic(); }
-function viewDashboardClassic(){
+function viewDashboard(){
   const activeEmployees = state.employees.filter(e=>e.status==='Active');
   const runs = [...state.payRuns].sort((a,b)=>b.createdAt-a.createdAt);
   const latest = runs[0];
