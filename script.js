@@ -932,61 +932,53 @@ function deltaHTML(cur, prev){
   const up = pct>0;
   return `<div class="delta ${up?'up':'down'}">${up?'▲':'▼'} ${Math.abs(pct).toFixed(1)}% vs last run</div>`;
 }
-function viewDashboard(){
-  const activeEmployees = state.employees.filter(e=>e.status==='Active');
-  const runs = [...state.payRuns].sort((a,b)=>b.createdAt-a.createdAt);
-  const latest = runs[0];
-  const prev = runs[1];
-  const gross = latest ? latest.totals.gross : 0;
-  const net = latest ? latest.totals.net : 0;
-  const paye = latest ? latest.totals.paye : 0;
-  const nssfShif = latest ? latest.totals.nssf + latest.totals.shif : 0;
-
-  const currentPeriodLabel = new Date().toLocaleString('en-KE',{month:'long', year:'numeric'});
-  const hasCurrentRun = runs.some(r=>r.period===currentPeriodLabel);
-  const pendingApproval = runs.filter(r=>r.status==='Approved');
-  const pendingPayment = runs.filter(r=>r.status==='Posted');
-  const missingBank = activeEmployees.filter(e=>!e.bankAccount||!e.kraPin);
-
-  const alerts = [];
-  if(!hasCurrentRun) alerts.push({warn:true, txt:`Payroll for <b>${currentPeriodLabel}</b> hasn't been run yet.`, action:`goTo('runpayroll')`, actionLabel:'Run it now'});
-  if(ui.activeRunDraft && ['Draft','Calculated'].includes(ui.activeRunDraft.status)) alerts.push({warn:false, txt:`A payroll run for <b>${ui.activeRunDraft.period}</b> is saved as a draft, not yet approved.`, action:`goTo('runpayroll')`, actionLabel:'Continue'});
-  pendingApproval.forEach(r=>alerts.push({warn:false, txt:`<b>${r.period}</b> is approved and waiting to be posted to the ledger.`, action:`ui.openRunId='${r.id}'; goTo('payruns')`, actionLabel:'Post now'}));
-  pendingPayment.forEach(r=>alerts.push({warn:false, txt:`<b>${r.period}</b> is posted and waiting to be marked as paid.`, action:`ui.openRunId='${r.id}'; goTo('payruns')`, actionLabel:'Mark paid'}));
-  if(missingBank.length) alerts.push({warn:false, txt:`<b>${missingBank.length}</b> active employee${missingBank.length>1?'s are':' is'} missing bank details or a KRA PIN.`, action:`goTo('employees')`, actionLabel:'Review'});
-  if(activeEmployees.length===0) alerts.push({warn:true, txt:`No active employees on record yet — add your first employee to get started.`, action:`goTo('employees')`, actionLabel:'Add employee'});
-
-  const trendRuns = runs.slice(0,6).reverse();
-  const A = ADX, C = A.C;
-  const ded = r => (r.totals.gross||0) - (r.totals.net||0);
-  const mon = r => String(r.period||'').split(' ')[0].slice(0,3);
-  const comp = complianceItems();
-  const inactive = state.employees.length - activeEmployees.length;
-  const deptRows = state.departments.map(d=>({d, total: activeEmployees.filter(e=>e.department===d).reduce((s,e)=>s+(e.basicSalary||0),0)})).filter(r=>r.total>0);
-  const deptMax = Math.max(1, ...deptRows.map(r=>r.total));
-  const k = (i,c,l,v,d)=>A.kpi({i,c,l,v,d});
-  const lastDed = latest ? ded(latest) : 0, prevDed = prev ? ded(prev) : 0;
-  const today = new Date().toLocaleDateString('en-KE',{weekday:'long', day:'numeric', month:'long', year:'numeric'});
-  return `<div class="adx-wrap">
-  ${A.head('cash','Payroll Dashboard', greetingWord()+' — '+state.company.name+' · '+today, `<button class="adx-btn pri" onclick="goTo('runpayroll')">+ Run Payroll</button><button class="adx-btn" onclick="openEmployeeModal()">+ Add Employee</button>`)}
-  ${alerts.length? `<div class="adx-alerts">${alerts.map(a=>`<div class="adx-al ${a.warn?'w':''}"><span>${a.txt}</span><button class="adx-btn" onclick="${a.action}">${a.actionLabel}</button></div>`).join('')}</div>` : ''}
-  <div class="adx-grid adx-g4">
-    ${k('users','','Total Employees', activeEmployees.length, `<div class="adx-d fl">${inactive} inactive</div>`)}
-    ${k('cash','b', latest? latest.period+' Payroll':'Monthly Payroll', A.short(gross), A.delta(gross, prev&&prev.totals.gross, 'vs last run'))}
-    ${k('wallet','','Net Salaries', A.short(net), A.delta(net, prev&&prev.totals.net, 'vs last run'))}
-    ${k('file','p','Deductions', A.short(lastDed), A.delta(lastDed, prevDed, 'vs last run'))}
-  </div>
-  <div class="adx-grid adx-g21">
-    ${A.panel('Payroll Trend', trendRuns.length ? A.leg([['Net Salary',C.g],['Deductions',C.b]]) + A.bars(trendRuns.map(r=>({l:mon(r), v:[r.totals.net||0, ded(r)]})), [C.g, C.b]) : `<div class="adx-empty">Run payroll to start building a trend.</div>`, {i:'chart'})}
-    ${A.panel('Payroll Actions', A.row('play','Run Payroll','',"goTo('runpayroll')") + A.row('file','View Payslips','',"goTo('payslips')") + A.row('wallet','Tax Summary','',"goTo('taxes')") + A.row('chart','Reports','',"goTo('reports')") + A.row('users','Employees','',"goTo('employees')"), {i:'play'})}
-  </div>
-  <div class="adx-grid adx-g111">
-    ${A.panel('Recent Payrolls', runs.length ? runs.slice(0,5).map(r=>A.row('check', A.e(r.period)+' Payroll', `${statusPill(r.status)}<div>${A.e(r.payDate||'')}</div>`, `openPayRun('${r.id}')`)).join('') : `<div class="adx-empty">No payroll runs yet. Start your first pay run.</div>`, {i:'clock', link:['View all',"goTo('payruns')"]})}
-    ${A.panel('Employee Overview', activeEmployees.length || inactive ? A.donut([{v:activeEmployees.length,c:C.g,l:'Active'},{v:inactive,c:C.b,l:'Inactive'}], activeEmployees.length+inactive? Math.round(activeEmployees.length/(activeEmployees.length+inactive)*100)+'%' : '0%', 'Active') + deptRows.map(r=>A.hb(r.d, r.total/deptMax*100, A.short(r.total))).join('') : `<div class="adx-empty">No employees yet.</div>`, {i:'users', link:['Manage',"goTo('employees')"]})}
-    ${A.panel('Statutory Compliance', comp ? `<div class="adx-sub" style="font-size:12px;color:var(--ax-mut);margin-bottom:6px">Based on ${A.e(comp.period)} · due ${comp.dueDate.toLocaleDateString('en-KE',{day:'numeric', month:'short'})}</div>` + comp.rows.map(r=>A.row('', A.e(r.name), fmtKES(r.amount)+'<div>'+complianceBadge(comp.daysLeft, comp.remitted)+'</div>')).join('') : `<div class="adx-empty">Run and approve payroll to see remittance deadlines.</div>`, {i:'wallet'})}
-  </div>
-  </div>`;
+let payrollDashRange = { key:'30', from:'', to:'' };
+function payrollDashSetRange(key){ payrollDashRange.key=key; if(key!=='custom'){payrollDashRange.from='';payrollDashRange.to='';} renderAll(); }
+function payrollDashCustom(){ const f=document.getElementById('pdFrom'), t=document.getElementById('pdTo'); payrollDashRange.from=f?f.value:''; payrollDashRange.to=t?t.value:''; if(payrollDashRange.from && payrollDashRange.to && payrollDashRange.from<=payrollDashRange.to) renderAll(); }
+function exportPayrollDashboard(){
+  const rows=[['Period','Pay date','Status','Employees','Gross pay','Net pay','PAYE','NSSF','SHIF','Housing levy']];
+  [...state.payRuns].sort((a,b)=>String(a.payDate||'').localeCompare(String(b.payDate||''))).forEach(r=>rows.push([r.period,r.payDate,r.status,r.totals.employeeCount||'',r.totals.gross||0,r.totals.net||0,r.totals.paye||0,r.totals.nssf||0,r.totals.shif||0,r.totals.housingLevy||0]));
+  const csv=rows.map(r=>r.map(v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"').join(',')).join('\n');
+  const a=document.createElement('a'), url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8;'})); a.href=url; a.download='payroll-dashboard.csv'; a.click(); URL.revokeObjectURL(url);
 }
+function viewDashboard(){
+  const allRuns=[...state.payRuns].sort((a,b)=>new Date(b.payDate||b.createdAt||0)-new Date(a.payDate||a.createdAt||0));
+  const today=new Date(); today.setHours(23,59,59,999);
+  let from=new Date(); from.setHours(0,0,0,0); let to=new Date(today); let days=30;
+  if(payrollDashRange.key==='custom' && payrollDashRange.from && payrollDashRange.to){from=new Date(payrollDashRange.from+'T00:00:00');to=new Date(payrollDashRange.to+'T23:59:59');days=Math.max(1,Math.round((to-from)/86400000)+1);}
+  else {days=({'7':7,'30':30,'90':90,'365':365}[payrollDashRange.key]||30);from.setDate(from.getDate()-days+1);}
+  const prevTo=new Date(from);prevTo.setDate(prevTo.getDate()-1);const prevFrom=new Date(prevTo);prevFrom.setDate(prevFrom.getDate()-days+1);
+  const dateOf=r=>new Date((r.payDate||r.createdAt||'')+'T00:00:00');
+  const inRange=(r,a,b)=>{const d=dateOf(r);return !isNaN(d)&&d>=a&&d<=b;};
+  const runs=allRuns.filter(r=>inRange(r,from,to));
+  const prevRuns=allRuns.filter(r=>inRange(r,prevFrom,prevTo));
+  const sum=(arr,key)=>arr.reduce((n,r)=>n+(Number(r.totals&&r.totals[key])||0),0);
+  const gross=sum(runs,'gross'), net=sum(runs,'net'), deductions=gross-net;
+  const prevGross=sum(prevRuns,'gross'), prevNet=sum(prevRuns,'net');
+  const employees=state.employees||[], active=employees.filter(e=>e.status==='Active'), inactive=employees.length-active.length;
+  const latest=allRuns[0], comp=complianceItems();
+  const deptRows=(state.departments||[]).map(d=>({name:d,count:active.filter(e=>e.department===d).length,pay:active.filter(e=>e.department===d).reduce((n,e)=>n+(Number(e.basicSalary)||0),0)})).filter(x=>x.count||x.pay).sort((a,b)=>b.pay-a.pay);
+  const deptMax=Math.max(1,...deptRows.map(x=>x.pay));
+  const C=ADX.C, money=n=>'KES '+ADX.short(n), first=String(CURRENT_USER&&CURRENT_USER.name||'there').trim().split(/\s+/)[0]||'there';
+  const greeting=greetingWord(), dateLabel=new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'});
+  const periodLabel=payrollDashRange.key==='7'?'last 7 days':payrollDashRange.key==='90'?'last 90 days':payrollDashRange.key==='365'?'last 12 months':payrollDashRange.key==='custom'&&payrollDashRange.from&&payrollDashRange.to?payrollDashRange.from+' to '+payrollDashRange.to:'last 30 days';
+  const chip=(cur,prev)=>{if(!prev)return '<span class="pd-chip flat">No previous period</span>';const p=(cur-prev)/Math.abs(prev)*100;if(Math.abs(p)<.5)return '<span class="pd-chip flat">No change</span>';return '<span class="pd-chip '+(p>=0?'up':'down')+'">'+(p>=0?'▲ ':'▼ ')+Math.abs(p).toFixed(1)+'%</span>';};
+  const kpi=(icon,label,value,meta,sub,go,lime)=>`<div class="pd-kpi ${lime?'lime':''}"><div class="pd-kh"><span class="pd-ic">${icon}</span><span class="pd-kl">${label}</span><button class="pd-go" aria-label="Open ${label}" onclick="goTo('${go}')">↗</button></div><div class="pd-kv">${value}</div><div class="pd-kf">${meta}<small>${sub}</small></div></div>`;
+  const card=(title,sub,body,extra='')=>`<section class="pd-card ${extra}"><div class="pd-ch"><div><h3>${title}</h3><p>${sub||''}</p></div></div>${body}</section>`;
+  const row=(icon,title,sub,right,action='')=>`<div class="pd-row" ${action?`role="button" onclick="${action}"`:''}><span class="pd-ri">${icon}</span><div class="pd-rm"><b>${title}</b><small>${sub||''}</small></div><div class="pd-rr">${right||''}</div></div>`;
+  const trend=runs.slice().reverse().slice(-8);
+  const trendChart=trend.length?ADX.leg([['Gross pay',C.g],['Net pay',C.b]])+ADX.bars(trend.map(r=>({l:String(r.period||'').split(' ')[0].slice(0,3),v:[Number(r.totals.gross)||0,Number(r.totals.net)||0]})),[C.g,C.b]):'<div class="pd-empty">Run payroll to start building your payroll trend.</div>';
+  const alerts=[];const currentPeriod=new Date().toLocaleString('en-KE',{month:'long',year:'numeric'});if(!allRuns.some(r=>r.period===currentPeriod))alerts.push('Payroll for <b>'+currentPeriod+'</b> has not been run yet.');if(!active.length)alerts.push('No active employees on record yet. Add your first employee.');const missing=active.filter(e=>!e.bankAccount||!e.kraPin);if(missing.length)alerts.push('<b>'+missing.length+'</b> active employee(s) need bank details or a KRA PIN.');
+  const recent=allRuns.slice(0,5).map(r=>row('▣',ADX.e(r.period)+' Payroll',ADX.e(r.payDate||''),statusPill(r.status),`openPayRun('${r.id}')`)).join('')||'<div class="pd-empty">No payroll runs yet. Start your first pay run.</div>';
+  const deptBody=deptRows.length?deptRows.slice(0,6).map(d=>`<div class="pd-st"><div><span>${ADX.e(d.name)}</span><b>${d.count} staff <small>${money(d.pay)}</small></b></div><div class="pd-bar"><i style="width:${Math.max(2,d.pay/deptMax*100)}%"></i></div></div>`).join(''):'<div class="pd-empty">Department salary information will appear here.</div>';
+  const employeeBody=active.length||inactive?ADX.donut([{v:active.length,c:C.g,l:'Active'},{v:inactive,c:C.b,l:'Inactive'}],employees.length?Math.round(active.length/employees.length*100)+'%':'0%','Active')+deptRows.slice(0,4).map(d=>ADX.hb(d.name,d.pay/deptMax*100,money(d.pay))).join(''):'<div class="pd-empty">No employees yet.</div>';
+  const compBody=comp?`<div class="pd-note">Based on ${ADX.e(comp.period)} · due ${comp.dueDate.toLocaleDateString('en-KE',{day:'numeric',month:'short'})}</div>`+comp.rows.map(r=>row('₵',ADX.e(r.name),'',money(r.amount)+'<div>'+complianceBadge(comp.daysLeft,comp.remitted)+'</div>')).join(''):'<div class="pd-empty">Run and approve payroll to see statutory remittance deadlines.</div>';
+  const actions=row('▶','Run payroll','Start a new monthly payroll','↗',"goTo('runpayroll')")+row('▤','View payslips','Employee payslip records','↗',"goTo('payslips')")+row('₵','Tax summary','PAYE and statutory deductions','↗',"goTo('taxes')")+row('▥','Payroll reports','Open payroll reports','↗',"goTo('reports')")+row('♙','Employees','Manage employee records','↗',"goTo('employees')");
+  const pills=[['7','7D'],['30','30D'],['90','90D'],['365','12M'],['custom','Custom']].map(([k,l])=>`<button class="${payrollDashRange.key===k?'on':''}" aria-pressed="${payrollDashRange.key===k}" onclick="payrollDashSetRange('${k}')">${l}</button>`).join('');
+  const custom=payrollDashRange.key==='custom'?`<div class="pd-cust"><input id="pdFrom" type="date" value="${payrollDashRange.from}" onchange="payrollDashCustom()"><span>to</span><input id="pdTo" type="date" value="${payrollDashRange.to}" onchange="payrollDashCustom()"></div>`:'';
+  return `<div class="pd"><div class="pd-head"><div><div class="pd-eye">● ${dateLabel} · ${employees.length} employees</div><h1>${greeting}, <em>${ADX.e(first)}</em></h1><p>Here’s your payroll overview for ${periodLabel}.</p></div><div class="pd-hr"><div class="pd-range">${pills}</div><button class="pd-btn" onclick="exportPayrollDashboard()">↓ Export</button><button class="pd-btn lime" onclick="goTo('runpayroll')">＋ Run payroll</button></div></div>${custom}${alerts.length?`<div class="pd-alerts">${alerts.map(a=>`<div>${a}</div>`).join('')}</div>`:''}<div class="pd-kpis">${kpi('♙','Total employees',active.length,`<span class="pd-chip flat">${inactive} inactive</span>`,'on record','employees',true)}${kpi('▣','Gross payroll',money(gross),chip(gross,prevGross),'in selected period','payruns')}${kpi('▱','Net salaries',money(net),chip(net,prevNet),'in selected period','payruns')}${kpi('−','Deductions',money(deductions),`<span class="pd-chip flat">PAYE + statutory</span>`,'in selected period','taxes')}</div><div class="pd-grid a">${card('Payroll activity',`Gross and net pay · ${periodLabel}`,trendChart)}${card('Payroll by department','Active headcount and monthly basic salary',deptBody,'dark')}</div><div class="pd-grid b">${card('Recent payrolls','Latest payroll runs',recent)}${card('Employee overview','Active and inactive employees',employeeBody)}${card('Statutory compliance','Latest payroll remittance position',compBody)}</div><div class="pd-grid c">${card('Payroll operations','Manage the main payroll workflows',actions)}${card('Quick actions','Jump straight to a task',row('＋','Add employee','Create an employee record','↗',"openEmployeeModal()")+row('▤','Run payroll','Calculate monthly pay','↗',"goTo('runpayroll')")+row('▧','Review pay runs','Approve or post payroll','↗',"goTo('payruns')"))}</div></div>`;
+}
+
 function statusPill(status){
   const map = { Draft:'status-draft', Calculated:'status-calculated', 'Pending Approval':'status-pending', Approved:'status-approved', Posted:'status-posted', Paid:'status-paid' };
   return `<span class="status-pill ${map[status]||'status-draft'}">${status}</span>`;
