@@ -760,6 +760,39 @@ window.acxBooksPayrollChanged = function(){
   return false;
 };
 
+
+/* Books Attendance & Leave -> Payroll. Books stores {empID,date,type,note,days} under "attendance"; Books is the source, so
+   records that came from Books follow it (edits and deletes included) and records made in Payroll are left alone. */
+window.acxBooksAttendanceSync = function(list){
+  if(!state || !Array.isArray(list)) return false;
+  state.attendance = state.attendance || [];
+  const empFor = id => state.employees.find(e=> String(e.empNo)===String(id) || String(e.id)===String(id) || (e._bk && String(e._bk.id)===String(id)));
+  const keyOf = (empId,date,type) => [empId,String(date||'').slice(0,10),type].join('|');
+  const want = new Map();
+  list.forEach(b=>{
+    if(!b || !b.date || !b.type) return;
+    const e = empFor(b.empID); if(!e) return;
+    want.set(keyOf(e.id,b.date,b.type), {empId:e.id, date:String(b.date).slice(0,10), type:b.type, days:Number(b.days)||0, note:b.note||'', _bk:1});
+  });
+  let changed = false;
+  const seen = new Set(), next = [];
+  state.attendance.forEach(r=>{
+    const k = keyOf(r.empId,r.date,r.type), w = want.get(k);
+    if(r._bk){
+      if(!w) { changed = true; return; }                       /* removed in Books */
+      if(seen.has(k)) { changed = true; return; }
+      seen.add(k);
+      if(r.days!==w.days || (r.note||'')!==w.note){ r.days=w.days; r.note=w.note; changed = true; }
+      next.push(r);
+    } else if(w && !seen.has(k)){                              /* same record already typed in Payroll: link it, do not duplicate */
+      seen.add(k); r._bk = 1; r.days = w.days; r.note = w.note || r.note; changed = true; next.push(r);
+    } else next.push(r);
+  });
+  want.forEach((w,k)=>{ if(!seen.has(k)){ next.push(w); changed = true; } });
+  if(changed) state.attendance = next;
+  return changed;
+};
+
 /** Compute a full line for one employee within a run, given editable overtime/bonus overrides */
 function computeEmployeeLine(emp, overrides, statutory){
   overrides = overrides || {};

@@ -464,7 +464,7 @@
     return any;
   }
 
-  function readKeys() { var k = ['customers', 'invoices', 'suppliers', 'employees', 'projects', 'appInbox']; if (APP === 'expenses') k.push('chartOfAccounts', 'banks'); if (APP === 'projects') k.push('plans', 'budgets'); if (APP === 'payroll') k.push('earnings', 'payrollRecords'); if (APP === 'sell') k.push('inventory', 'banks', 'chartOfAccounts'); return k; }
+  function readKeys() { var k = ['customers', 'invoices', 'suppliers', 'employees', 'projects', 'appInbox']; if (APP === 'expenses') k.push('chartOfAccounts', 'banks'); if (APP === 'projects') k.push('plans', 'budgets'); if (APP === 'payroll') k.push('earnings', 'payrollRecords', 'attendance'); if (APP === 'sell') k.push('inventory', 'banks', 'chartOfAccounts'); return k; }
 
   async function sync(force) {
     if (busy) return; var u = user(); APP = detect();
@@ -492,12 +492,14 @@
         w.AcaciaBooksData = bd; ST.extra = bd.plans.length + ' plans and ' + bd.budgets.length + ' budgets from Books are available in the project form.';
       }
       /* Payroll: Books' monthly Earnings & Allowances and Gross Pay records, kept in window.AcaciaBooksPayroll for the Payroll screens */
-      var bkPay = false;
+      var bkPay = false, c3attendance = false;
       if (APP === 'payroll') {
-        var pe = [], pr = [];
-        ['earnings', 'payrollRecords'].forEach(function (k) { try { var v = rows[k] && JSON.parse(rows[k].value); if (typeof v === 'string') v = JSON.parse(v); if (Array.isArray(v)) { if (k === 'earnings') pe = v; else pr = v; } } catch (e) {} });
-        var sg = h({ e: pe, r: pr });
-        if (!w.AcaciaBooksPayroll || w.AcaciaBooksPayroll.sig !== sg) { w.AcaciaBooksPayroll = { earnings: pe, records: pr, sig: sg }; bkPay = true; }
+        var pe = [], pr = [], pa = [];
+        ['earnings', 'payrollRecords', 'attendance'].forEach(function (k) { try { var v = rows[k] && JSON.parse(rows[k].value); if (typeof v === 'string') v = JSON.parse(v); if (Array.isArray(v)) { if (k === 'earnings') pe = v; else if (k === 'attendance') pa = v; else pr = v; } } catch (e) {} });
+        var sg = h({ e: pe, r: pr, a: pa });
+        if (!w.AcaciaBooksPayroll || w.AcaciaBooksPayroll.sig !== sg) { w.AcaciaBooksPayroll = { earnings: pe, records: pr, attendance: pa, sig: sg }; bkPay = true; }
+        /* Books attendance & leave -> Payroll Attendance & Leave (re-checked on every sync, so employees imported in this same pass are picked up too) */
+        try { if (typeof w.acxBooksAttendanceSync === 'function' && (bkPay || !w.__acxAttDone) && rows.attendance !== undefined) { w.__acxAttDone = 1; if (w.acxBooksAttendanceSync(pa)) c3attendance = true; } } catch (e) { console.warn('[acacia-bridge] books attendance', e); }
         if (bkPay) { try { if (w.acxBooksPayrollChanged) w.acxBooksPayrollChanged(); } catch (e) { console.warn('[acacia-bridge] books earnings', e); } }
       }
       var inbox = []; try { if (rows.appInbox) { var q = JSON.parse(rows.appInbox.value); if (typeof q === 'string') q = JSON.parse(q); if (Array.isArray(q)) inbox = q; } } catch (e) {}
@@ -505,9 +507,9 @@
       try { var iv = rows.invoices && JSON.parse(rows.invoices.value); if (typeof iv === 'string') iv = JSON.parse(iv); (iv || []).forEach(function (x) { if (x && x.customer) out.usedNames[low(x.customer)] = 1; }); } catch (e) {}
       if (ad.cust) c1 = await pass(u.companyId, ad.cust, ad.view || custView, rows, ad.key || 'customers', false, inbox, out);
       if (ad.inv) c2 = await pass(u.companyId, ad.inv, invView, rows, 'invoices', true, inbox, out);
-      c3 = queuePayments(ad, out); c3 = queueRuns(out) || c3;
+      c3 = queuePayments(ad, out); c3 = queueRuns(out) || c3; if (c3attendance) c3 = true;
       var keepExtra = ST.extra; ST.extra = APP === 'projects' ? keepExtra : '';
-      if (APP === 'payroll') { var bp = w.AcaciaBooksPayroll || { earnings: [], records: [] }; ST.extra = bp.earnings.length ? bp.earnings.length + ' monthly earnings records and ' + bp.records.length + ' payroll records from Books are available.' : 'No monthly earnings received from Books yet. If Books has some, run acacia_payroll_sync.sql once in Supabase.'; if (c1) { try { if (w.acxBooksPayrollChanged) w.acxBooksPayrollChanged(); } catch (e) {} } } if (ad.afterRead) { try { c3 = ad.afterRead(rows) || c3; } catch (e) { console.warn('[acacia-bridge] accounts', e); } }
+      if (APP === 'payroll') { var bp = w.AcaciaBooksPayroll || { earnings: [], records: [] }; ST.extra = bp.earnings.length ? bp.earnings.length + ' monthly earnings records and ' + bp.records.length + ' payroll records and ' + (bp.attendance || []).length + ' attendance records from Books are available.' : 'No monthly earnings received from Books yet. If Books has some, run acacia_payroll_sync.sql once in Supabase.'; if (c1) { try { if (w.acxBooksPayrollChanged) w.acxBooksPayrollChanged(); } catch (e) {} } } if (ad.afterRead) { try { c3 = ad.afterRead(rows) || c3; } catch (e) { console.warn('[acacia-bridge] accounts', e); } }
       if (out.inbox.length) {
         await w.AcaciaCloud.rpc('acx_books_upsert', { p_company: u.companyId, p_key: 'appInbox', p_records: out.inbox });
         out.paid.forEach(function (id) { reg('pay')[id] = 1; });
