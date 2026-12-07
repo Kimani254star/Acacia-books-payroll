@@ -502,6 +502,7 @@ function defaultState(companyName){
       nitaRate:50
     },
     employees:[],
+    earnings:[],
     attendance:[],
     payRuns:[],
     nextEmpSeq:1
@@ -708,7 +709,7 @@ function calcHousingLevy(gross, statutory){
    kept fresh by acacia-bridge.js in window.AcaciaBooksPayroll = { earnings:[], records:[] }.
    A pay run uses the Books earnings of its "Earnings Month" (exact month first, then a Books record with no month).
    --------------------------------------------------------------------------- */
-function booksPay(){ return window.AcaciaBooksPayroll || { earnings:[], records:[] }; }
+function booksPay(){ const remote=window.AcaciaBooksPayroll || { earnings:[], records:[] }; return {earnings:[...(state&&state.earnings||[]),...(remote.earnings||[])],records:remote.records||[]}; }
 function ymLabel(ym){ const m=/^(\d{4})-(\d{2})$/.exec(ym||''); return m ? new Date(+m[1],+m[2]-1,1).toLocaleString('en-KE',{month:'long',year:'numeric'}) : (ym||'—'); }
 function localISO(d){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
 function runYM(run){ return run.earningsMonth || String(run.payDate||'').slice(0,7); }
@@ -802,28 +803,45 @@ function sumRun(lines){
    ========================================================================= */
 const NAV = [
   {sec:'', items:[ {id:'dashboard', label:'Dashboard Hub', ico:'📊'} ]},
-  {sec:'Payroll Hub', items:[
+  {sec:'Payroll Hub', collapsible:true, items:[
     {id:'employees', label:'Employees', ico:'👥'},
     {id:'allowances', label:'Earnings & Allowances', ico:'＋'},
-    {id:'runpayroll', label:'Gross Pay & Deductions', ico:'🧮'},
+    {id:'runpayroll', label:'Earnings & Deductions', ico:'🧮'},
     {id:'attendance', label:'Attendance & Leave', ico:'◷'},
     {id:'payslips', label:'Payslip Generation', ico:'▤'},
-    {id:'taxes', label:'Statutory Deductions', ico:'§'},
-    {id:'reports', label:'Payroll Summary Reports', ico:'▦'},
-    {id:'integrations', label:'Bank Integration', ico:'⇄'},
+    {id:'taxes', label:'Statutories', ico:'§'},
+    {id:'reports', label:'Payroll Reports', ico:'▦'},
+    {id:'integrations', label:'Integrations', ico:'⇄'},
   ]},
   {sec:'', items:[ {id:'settings', label:'Settings', ico:'⚙'} ]},
 ];
+let payrollHubExpanded = false;
+
 function renderNav(){
   const el = document.getElementById('navPrimary');
   let html='';
-  NAV.forEach(group=>{
-    if(group.sec) html += `<div class="grp-label">${group.sec}</div>`;
-    group.items.forEach(it=>{
-      html += `<div class="navitem ${ui.view===it.id?'active':''}" onclick="goTo('${it.id}')"><span class="ico">${it.ico}</span>${it.label}</div>`;
-    });
+  NAV.forEach((group, index)=>{
+    if(group.collapsible){
+      const active = group.items.some(it=>ui.view===it.id);
+      const expanded = payrollHubExpanded || active;
+      html += `<button type="button" class="navitem nav-parent ${expanded?'expanded':''}" aria-expanded="${expanded}" onclick="togglePayrollHub()"><span class="ico">💵</span><span class="nav-parent-label">${group.sec}</span><span class="nav-chevron">${expanded?'▾':'▸'}</span></button>`;
+      html += `<div class="nav-submenu ${expanded?'open':''}" id="payrollHubSubmenu">`;
+      group.items.forEach(it=>{
+        html += `<div class="navitem subitem ${ui.view===it.id?'active':''}" onclick="goTo('${it.id}')"><span class="ico">${it.ico}</span>${it.label}</div>`;
+      });
+      html += `</div>`;
+    } else {
+      if(group.sec) html += `<div class="grp-label">${group.sec}</div>`;
+      group.items.forEach(it=>{
+        html += `<div class="navitem ${ui.view===it.id?'active':''}" onclick="goTo('${it.id}')"><span class="ico">${it.ico}</span>${it.label}</div>`;
+      });
+    }
   });
   el.innerHTML = html;
+}
+function togglePayrollHub(){
+  payrollHubExpanded = !payrollHubExpanded;
+  renderNav();
 }
 function goTo(view){ ui.view = view; renderAll(); closeGlobalSearch(); window.scrollTo(0,0); }
 
@@ -897,19 +915,53 @@ function ytdTotals(){
 }
 
 
-function viewGrossPayAndDeductions(){
-  return viewRunPayroll() + '<div class="module-divider" style="margin:28px 0;border-top:1px solid var(--line);"></div>' + viewDeductions();
-}
-
 function renderAll(){
   renderNav();
   const v = document.getElementById('view');
   const renderers = {
-    dashboard: viewDashboard, employees: viewEmployees, runpayroll: viewGrossPayAndDeductions,
+    dashboard: viewDashboard, employees: viewEmployees, runpayroll: viewRunPayroll,
     payruns: viewPayRuns, payslips: viewPayslips, allowances: viewAllowances,
     deductions: viewDeductions, attendance: viewAttendance, integrations: viewIntegrations, taxes: viewTaxes, reports: viewReports, settings: viewSettings
   };
   v.innerHTML = (renderers[ui.view]||viewDashboard)();
+  if(CURRENT_USER && !['dashboard','settings'].includes(ui.view)) addModuleCsvToolbar();
+}
+
+
+/* -------------------- Consistent CSV import/export for every Payroll module -------------------- */
+function moduleCsvConfig(){
+  const v=ui.view;
+  if(v==='employees') return {label:'Employees', rows:()=>state.employees, importRows:async rows=>{ toast('Use the Books-compatible employee importer for employee records.'); }};
+  if(v==='allowances') return {label:'Earnings-Allowances', rows:()=>state.allowanceTypes.map(type=>({Type:type})) , importRows:async rows=>{ const vals=rows.map(r=>String(r.Type||r.type||'').trim()).filter(Boolean); state.allowanceTypes=[...new Set([...state.allowanceTypes,...vals])]; }};
+  if(v==='deductions') return {label:'Earnings-Deductions', rows:()=>state.deductionTypes.map(type=>({Type:type})), importRows:async rows=>{ const vals=rows.map(r=>String(r.Type||r.type||'').trim()).filter(Boolean); state.deductionTypes=[...new Set([...state.deductionTypes,...vals])]; }};
+  if(['runpayroll','payruns','payslips','reports'].includes(v)) return {label:'Payroll-Records', rows:()=>state.payRuns, importRows:async rows=>{ const ids=new Set(state.payRuns.map(r=>String(r.id))); let add=0,skip=0; rows.forEach(r=>{let obj=r.__record;if(!obj||typeof obj!=='object'){skip++;return;} if(ids.has(String(obj.id))){skip++;return;} if(!Array.isArray(obj.lines)||!obj.totals){skip++;return;} state.payRuns.push(obj);ids.add(String(obj.id));add++;}); toast(`Imported ${add} payroll record(s); ${skip} duplicate/invalid row(s) skipped.`); }};
+  if(v==='attendance') return {label:'Attendance-Leave', rows:()=>state.attendance.map(r=>{const e=state.employees.find(x=>x.id===r.empId)||{};return {'Employee No':e.empNo||'',Name:e.name||'',Date:r.date,Type:r.type,Days:r.days,Notes:r.note||''};}), importRows:async rows=>{let add=0,skip=0;const ids=new Set(state.attendance.map(r=>[r.empId,r.date,r.type].join('|')));rows.forEach(r=>{const emp=state.employees.find(e=>String(e.empNo).trim()===String(r['Employee No']||r.empNo||'').trim());const date=String(r.Date||r.date||'').trim(),type=String(r.Type||r.type||'').trim(),days=Number(r.Days??r.days);if(!emp||!date||!type||!Number.isFinite(days)){skip++;return;}const k=[emp.id,date,type].join('|');if(ids.has(k)){skip++;return;}state.attendance.push({empId:emp.id,date,type,days,note:String(r.Notes||r.note||'')});ids.add(k);add++;});toast(`Imported ${add} attendance record(s); ${skip} invalid/duplicate row(s) skipped.`); }};
+  if(v==='taxes') return {label:'Statutories', rows:()=>[{...state.statutory}], importRows:async rows=>{const r=rows[0]||{};const obj=r.__record||r;if(obj&&Array.isArray(obj.payeBands)){state.statutory={...state.statutory,...obj};applyStatutoryUpdates(state.statutory);toast('Statutory settings imported. Review rates before running payroll.');}else throw new Error('Statutory CSV must contain the exported Record JSON column.');}};
+  if(v==='integrations') return {label:'Bank-Integration', rows:()=>state.employees.filter(e=>e.bankName||e.bankAccount).map(e=>({'Employee No':e.empNo,Name:e.name,Bank:e.bankName||'', 'Account Number':e.bankAccount||''})), importRows:async rows=>{let add=0,skip=0;rows.forEach(r=>{const emp=state.employees.find(e=>String(e.empNo).trim()===String(r['Employee No']||r.empNo||'').trim());if(!emp){skip++;return;}emp.bankName=String(r.Bank||r.bankName||'').trim();emp.bankAccount=String(r['Account Number']||r.bankAccount||'').trim();add++;});toast(`Updated ${add} employee bank record(s); ${skip} unmatched employee(s) skipped.`); }};
+  return null;
+}
+function csvCell(v){return '"'+String(v==null?'':v).replace(/"/g,'""')+'"';}
+function csvDownload(filename, headers, rows){const lines=[headers.map(csvCell).join(','),...rows.map(r=>headers.map(h=>csvCell(r[h])).join(','))];const blob=new Blob(['\uFEFF'+lines.join('\r\n')],{type:'text/csv;charset=utf-8;'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);}
+function addModuleCsvToolbar(){
+ const cfg=moduleCsvConfig(); if(!cfg)return;
+ const head=document.querySelector('#view .page-head');if(!head||head.querySelector('.module-csv-actions'))return;
+ const actions=head.querySelector('.page-actions')||(()=>{const d=document.createElement('div');d.className='page-actions module-csv-actions';head.appendChild(d);return d;})();
+ actions.classList.add('module-csv-actions');
+ if(![...actions.querySelectorAll('button')].some(b=>/export/i.test(b.textContent))){const exp=document.createElement('button');exp.type='button';exp.className='btn';exp.textContent='Export CSV';exp.onclick=exportCurrentModuleCSV;actions.prepend(exp);}
+ if(![...actions.querySelectorAll('button')].some(b=>/import/i.test(b.textContent))){const imp=document.createElement('button');imp.type='button';imp.className='btn';imp.textContent='Import CSV';imp.onclick=importCurrentModuleCSV;actions.prepend(imp);}
+}
+function exportCurrentModuleCSV(){
+ const cfg=moduleCsvConfig();if(!cfg)return;let rows=cfg.rows()||[];
+ if(['runpayroll','payruns','payslips','reports','taxes'].includes(ui.view)) rows=rows.map(r=>({'Record JSON':JSON.stringify(r)}));
+ if(!rows.length){toast('There are no records to export yet.');return;}
+ const headers=Object.keys(rows[0]);csvDownload(cfg.label.toLowerCase()+'.csv',headers,rows);toast(cfg.label+' CSV exported.');
+}
+async function importCurrentModuleCSV(){
+ const cfg=moduleCsvConfig();if(!cfg)return;
+ const picker=document.createElement('input');picker.type='file';picker.accept='.csv,text/csv';picker.hidden=true;document.body.appendChild(picker);
+ picker.onchange=async()=>{try{const file=picker.files&&picker.files[0];if(!file)return;const raw=parseEmployeeCSV(await file.text());if(raw.length<2)throw new Error('CSV has no data rows.');const headers=raw[0].map(h=>String(h||'').replace(/^\uFEFF/,'').trim());const rows=raw.slice(1).map(line=>Object.fromEntries(headers.map((h,i)=>[h,line[i]??'']))).filter(r=>Object.values(r).some(v=>String(v).trim()));
+ if(['runpayroll','payruns','payslips','reports','taxes'].includes(ui.view)) rows.forEach(r=>{try{r.__record=JSON.parse(r['Record JSON']||'{}');}catch(e){r.__record=null;}});
+ await cfg.importRows(rows);await saveState();renderAll();}catch(e){toast('Import failed: '+(e.message||'Check the CSV format.'));}finally{picker.remove();}};picker.click();
 }
 
 function toast(msg){
@@ -936,53 +988,61 @@ function deltaHTML(cur, prev){
   const up = pct>0;
   return `<div class="delta ${up?'up':'down'}">${up?'▲':'▼'} ${Math.abs(pct).toFixed(1)}% vs last run</div>`;
 }
-let payrollDashRange = { key:'30', from:'', to:'' };
-function payrollDashSetRange(key){ payrollDashRange.key=key; if(key!=='custom'){payrollDashRange.from='';payrollDashRange.to='';} renderAll(); }
-function payrollDashCustom(){ const f=document.getElementById('pdFrom'), t=document.getElementById('pdTo'); payrollDashRange.from=f?f.value:''; payrollDashRange.to=t?t.value:''; if(payrollDashRange.from && payrollDashRange.to && payrollDashRange.from<=payrollDashRange.to) renderAll(); }
-function exportPayrollDashboard(){
-  const rows=[['Period','Pay date','Status','Employees','Gross pay','Net pay','PAYE','NSSF','SHIF','Housing levy']];
-  [...state.payRuns].sort((a,b)=>String(a.payDate||'').localeCompare(String(b.payDate||''))).forEach(r=>rows.push([r.period,r.payDate,r.status,r.totals.employeeCount||'',r.totals.gross||0,r.totals.net||0,r.totals.paye||0,r.totals.nssf||0,r.totals.shif||0,r.totals.housingLevy||0]));
-  const csv=rows.map(r=>r.map(v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"').join(',')).join('\n');
-  const a=document.createElement('a'), url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8;'})); a.href=url; a.download='payroll-dashboard.csv'; a.click(); URL.revokeObjectURL(url);
-}
 function viewDashboard(){
-  const allRuns=[...state.payRuns].sort((a,b)=>new Date(b.payDate||b.createdAt||0)-new Date(a.payDate||a.createdAt||0));
-  const today=new Date(); today.setHours(23,59,59,999);
-  let from=new Date(); from.setHours(0,0,0,0); let to=new Date(today); let days=30;
-  if(payrollDashRange.key==='custom' && payrollDashRange.from && payrollDashRange.to){from=new Date(payrollDashRange.from+'T00:00:00');to=new Date(payrollDashRange.to+'T23:59:59');days=Math.max(1,Math.round((to-from)/86400000)+1);}
-  else {days=({'7':7,'30':30,'90':90,'365':365}[payrollDashRange.key]||30);from.setDate(from.getDate()-days+1);}
-  const prevTo=new Date(from);prevTo.setDate(prevTo.getDate()-1);const prevFrom=new Date(prevTo);prevFrom.setDate(prevFrom.getDate()-days+1);
-  const dateOf=r=>new Date((r.payDate||r.createdAt||'')+'T00:00:00');
-  const inRange=(r,a,b)=>{const d=dateOf(r);return !isNaN(d)&&d>=a&&d<=b;};
-  const runs=allRuns.filter(r=>inRange(r,from,to));
-  const prevRuns=allRuns.filter(r=>inRange(r,prevFrom,prevTo));
-  const sum=(arr,key)=>arr.reduce((n,r)=>n+(Number(r.totals&&r.totals[key])||0),0);
-  const gross=sum(runs,'gross'), net=sum(runs,'net'), deductions=gross-net;
-  const prevGross=sum(prevRuns,'gross'), prevNet=sum(prevRuns,'net');
-  const employees=state.employees||[], active=employees.filter(e=>e.status==='Active'), inactive=employees.length-active.length;
-  const latest=allRuns[0], comp=complianceItems();
-  const deptRows=(state.departments||[]).map(d=>({name:d,count:active.filter(e=>e.department===d).length,pay:active.filter(e=>e.department===d).reduce((n,e)=>n+(Number(e.basicSalary)||0),0)})).filter(x=>x.count||x.pay).sort((a,b)=>b.pay-a.pay);
-  const deptMax=Math.max(1,...deptRows.map(x=>x.pay));
-  const C=ADX.C, money=n=>'KES '+ADX.short(n), first=String(CURRENT_USER&&CURRENT_USER.name||'there').trim().split(/\s+/)[0]||'there';
-  const greeting=greetingWord(), dateLabel=new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'});
-  const periodLabel=payrollDashRange.key==='7'?'last 7 days':payrollDashRange.key==='90'?'last 90 days':payrollDashRange.key==='365'?'last 12 months':payrollDashRange.key==='custom'&&payrollDashRange.from&&payrollDashRange.to?payrollDashRange.from+' to '+payrollDashRange.to:'last 30 days';
-  const chip=(cur,prev)=>{if(!prev)return '<span class="pd-chip flat">No previous period</span>';const p=(cur-prev)/Math.abs(prev)*100;if(Math.abs(p)<.5)return '<span class="pd-chip flat">No change</span>';return '<span class="pd-chip '+(p>=0?'up':'down')+'">'+(p>=0?'▲ ':'▼ ')+Math.abs(p).toFixed(1)+'%</span>';};
-  const kpi=(icon,label,value,meta,sub,go,lime)=>`<div class="pd-kpi ${lime?'lime':''}"><div class="pd-kh"><span class="pd-ic">${icon}</span><span class="pd-kl">${label}</span><button class="pd-go" aria-label="Open ${label}" onclick="goTo('${go}')">↗</button></div><div class="pd-kv">${value}</div><div class="pd-kf">${meta}<small>${sub}</small></div></div>`;
-  const card=(title,sub,body,extra='')=>`<section class="pd-card ${extra}"><div class="pd-ch"><div><h3>${title}</h3><p>${sub||''}</p></div></div>${body}</section>`;
-  const row=(icon,title,sub,right,action='')=>`<div class="pd-row" ${action?`role="button" onclick="${action}"`:''}><span class="pd-ri">${icon}</span><div class="pd-rm"><b>${title}</b><small>${sub||''}</small></div><div class="pd-rr">${right||''}</div></div>`;
-  const trend=runs.slice().reverse().slice(-8);
-  const trendChart=trend.length?ADX.leg([['Gross pay',C.g],['Net pay',C.b]])+ADX.bars(trend.map(r=>({l:String(r.period||'').split(' ')[0].slice(0,3),v:[Number(r.totals.gross)||0,Number(r.totals.net)||0]})),[C.g,C.b]):'<div class="pd-empty">Run payroll to start building your payroll trend.</div>';
-  const alerts=[];const currentPeriod=new Date().toLocaleString('en-KE',{month:'long',year:'numeric'});if(!allRuns.some(r=>r.period===currentPeriod))alerts.push('Payroll for <b>'+currentPeriod+'</b> has not been run yet.');if(!active.length)alerts.push('No active employees on record yet. Add your first employee.');const missing=active.filter(e=>!e.bankAccount||!e.kraPin);if(missing.length)alerts.push('<b>'+missing.length+'</b> active employee(s) need bank details or a KRA PIN.');
-  const recent=allRuns.slice(0,5).map(r=>row('▣',ADX.e(r.period)+' Payroll',ADX.e(r.payDate||''),statusPill(r.status),`openPayRun('${r.id}')`)).join('')||'<div class="pd-empty">No payroll runs yet. Start your first pay run.</div>';
-  const deptBody=deptRows.length?deptRows.slice(0,6).map(d=>`<div class="pd-st"><div><span>${ADX.e(d.name)}</span><b>${d.count} staff <small>${money(d.pay)}</small></b></div><div class="pd-bar"><i style="width:${Math.max(2,d.pay/deptMax*100)}%"></i></div></div>`).join(''):'<div class="pd-empty">Department salary information will appear here.</div>';
-  const employeeBody=active.length||inactive?ADX.donut([{v:active.length,c:C.g,l:'Active'},{v:inactive,c:C.b,l:'Inactive'}],employees.length?Math.round(active.length/employees.length*100)+'%':'0%','Active')+deptRows.slice(0,4).map(d=>ADX.hb(d.name,d.pay/deptMax*100,money(d.pay))).join(''):'<div class="pd-empty">No employees yet.</div>';
-  const compBody=comp?`<div class="pd-note">Based on ${ADX.e(comp.period)} · due ${comp.dueDate.toLocaleDateString('en-KE',{day:'numeric',month:'short'})}</div>`+comp.rows.map(r=>row('₵',ADX.e(r.name),'',money(r.amount)+'<div>'+complianceBadge(comp.daysLeft,comp.remitted)+'</div>')).join(''):'<div class="pd-empty">Run and approve payroll to see statutory remittance deadlines.</div>';
-  const actions=row('▶','Run payroll','Start a new monthly payroll','↗',"goTo('runpayroll')")+row('▤','View payslips','Employee payslip records','↗',"goTo('payslips')")+row('₵','Tax summary','PAYE and statutory deductions','↗',"goTo('taxes')")+row('▥','Payroll reports','Open payroll reports','↗',"goTo('reports')")+row('♙','Employees','Manage employee records','↗',"goTo('employees')");
-  const pills=[['7','7D'],['30','30D'],['90','90D'],['365','12M'],['custom','Custom']].map(([k,l])=>`<button class="${payrollDashRange.key===k?'on':''}" aria-pressed="${payrollDashRange.key===k}" onclick="payrollDashSetRange('${k}')">${l}</button>`).join('');
-  const custom=payrollDashRange.key==='custom'?`<div class="pd-cust"><input id="pdFrom" type="date" value="${payrollDashRange.from}" onchange="payrollDashCustom()"><span>to</span><input id="pdTo" type="date" value="${payrollDashRange.to}" onchange="payrollDashCustom()"></div>`:'';
-  return `<div class="pd"><div class="pd-head"><div><div class="pd-eye">● ${dateLabel} · ${employees.length} employees</div><h1>${greeting}, <em>${ADX.e(first)}</em></h1><p>Here’s your payroll overview for ${periodLabel}.</p></div><div class="pd-hr"><div class="pd-range">${pills}</div><button class="pd-btn" onclick="exportPayrollDashboard()">↓ Export</button><button class="pd-btn lime" onclick="goTo('runpayroll')">＋ Run payroll</button></div></div>${custom}${alerts.length?`<div class="pd-alerts">${alerts.map(a=>`<div>${a}</div>`).join('')}</div>`:''}<div class="pd-kpis">${kpi('♙','Total employees',active.length,`<span class="pd-chip flat">${inactive} inactive</span>`,'on record','employees',true)}${kpi('▣','Gross payroll',money(gross),chip(gross,prevGross),'in selected period','payruns')}${kpi('▱','Net salaries',money(net),chip(net,prevNet),'in selected period','payruns')}${kpi('−','Deductions',money(deductions),`<span class="pd-chip flat">PAYE + statutory</span>`,'in selected period','taxes')}</div><div class="pd-grid a">${card('Payroll activity',`Gross and net pay · ${periodLabel}`,trendChart)}${card('Payroll by department','Active headcount and monthly basic salary',deptBody,'dark')}</div><div class="pd-grid b">${card('Recent payrolls','Latest payroll runs',recent)}${card('Employee overview','Active and inactive employees',employeeBody)}${card('Statutory compliance','Latest payroll remittance position',compBody)}</div><div class="pd-grid c">${card('Payroll operations','Manage the main payroll workflows',actions)}${card('Quick actions','Jump straight to a task',row('＋','Add employee','Create an employee record','↗',"openEmployeeModal()")+row('▤','Run payroll','Calculate monthly pay','↗',"goTo('runpayroll')")+row('▧','Review pay runs','Approve or post payroll','↗',"goTo('payruns')"))}</div></div>`;
-}
+  const activeEmployees = state.employees.filter(e=>e.status==='Active');
+  const runs = [...state.payRuns].sort((a,b)=>b.createdAt-a.createdAt);
+  const latest = runs[0];
+  const prev = runs[1];
+  const gross = latest ? latest.totals.gross : 0;
+  const net = latest ? latest.totals.net : 0;
+  const paye = latest ? latest.totals.paye : 0;
+  const nssfShif = latest ? latest.totals.nssf + latest.totals.shif : 0;
 
+  const currentPeriodLabel = new Date().toLocaleString('en-KE',{month:'long', year:'numeric'});
+  const hasCurrentRun = runs.some(r=>r.period===currentPeriodLabel);
+  const pendingApproval = runs.filter(r=>r.status==='Approved');
+  const pendingPayment = runs.filter(r=>r.status==='Posted');
+  const missingBank = activeEmployees.filter(e=>!e.bankAccount||!e.kraPin);
+
+  const alerts = [];
+  if(!hasCurrentRun) alerts.push({warn:true, txt:`Payroll for <b>${currentPeriodLabel}</b> hasn't been run yet.`, action:`goTo('runpayroll')`, actionLabel:'Run it now'});
+  if(ui.activeRunDraft && ['Draft','Calculated'].includes(ui.activeRunDraft.status)) alerts.push({warn:false, txt:`A payroll run for <b>${ui.activeRunDraft.period}</b> is saved as a draft, not yet approved.`, action:`goTo('runpayroll')`, actionLabel:'Continue'});
+  pendingApproval.forEach(r=>alerts.push({warn:false, txt:`<b>${r.period}</b> is approved and waiting to be posted to the ledger.`, action:`ui.openRunId='${r.id}'; goTo('payruns')`, actionLabel:'Post now'}));
+  pendingPayment.forEach(r=>alerts.push({warn:false, txt:`<b>${r.period}</b> is posted and waiting to be marked as paid.`, action:`ui.openRunId='${r.id}'; goTo('payruns')`, actionLabel:'Mark paid'}));
+  if(missingBank.length) alerts.push({warn:false, txt:`<b>${missingBank.length}</b> active employee${missingBank.length>1?'s are':' is'} missing bank details or a KRA PIN.`, action:`goTo('employees')`, actionLabel:'Review'});
+  if(activeEmployees.length===0) alerts.push({warn:true, txt:`No active employees on record yet — add your first employee to get started.`, action:`goTo('employees')`, actionLabel:'Add employee'});
+
+  const trendRuns = runs.slice(0,6).reverse();
+  const A = ADX, C = A.C;
+  const ded = r => (r.totals.gross||0) - (r.totals.net||0);
+  const mon = r => String(r.period||'').split(' ')[0].slice(0,3);
+  const comp = complianceItems();
+  const inactive = state.employees.length - activeEmployees.length;
+  const deptRows = state.departments.map(d=>({d, total: activeEmployees.filter(e=>e.department===d).reduce((s,e)=>s+(e.basicSalary||0),0)})).filter(r=>r.total>0);
+  const deptMax = Math.max(1, ...deptRows.map(r=>r.total));
+  const k = (i,c,l,v,d)=>A.kpi({i,c,l,v,d});
+  const lastDed = latest ? ded(latest) : 0, prevDed = prev ? ded(prev) : 0;
+  const today = new Date().toLocaleDateString('en-KE',{weekday:'long', day:'numeric', month:'long', year:'numeric'});
+  return `<div class="adx-wrap">
+  ${A.head('cash','Payroll Dashboard', greetingWord()+' — '+state.company.name+' · '+today, `<button class="adx-btn pri" onclick="goTo('runpayroll')">+ Run Payroll</button><button class="adx-btn" onclick="openEmployeeModal()">+ Add Employee</button>`)}
+  ${alerts.length? `<div class="adx-alerts">${alerts.map(a=>`<div class="adx-al ${a.warn?'w':''}"><span>${a.txt}</span><button class="adx-btn" onclick="${a.action}">${a.actionLabel}</button></div>`).join('')}</div>` : ''}
+  <div class="adx-grid adx-g4">
+    ${k('users','','Total Employees', activeEmployees.length, `<div class="adx-d fl">${inactive} inactive</div>`)}
+    ${k('cash','b', latest? latest.period+' Payroll':'Monthly Payroll', A.short(gross), A.delta(gross, prev&&prev.totals.gross, 'vs last run'))}
+    ${k('wallet','','Net Salaries', A.short(net), A.delta(net, prev&&prev.totals.net, 'vs last run'))}
+    ${k('file','p','Deductions', A.short(lastDed), A.delta(lastDed, prevDed, 'vs last run'))}
+  </div>
+  <div class="adx-grid adx-g21">
+    ${A.panel('Payroll Trend', trendRuns.length ? A.leg([['Net Salary',C.g],['Deductions',C.b]]) + A.bars(trendRuns.map(r=>({l:mon(r), v:[r.totals.net||0, ded(r)]})), [C.g, C.b]) : `<div class="adx-empty">Run payroll to start building a trend.</div>`, {i:'chart'})}
+    ${A.panel('Payroll Actions', A.row('play','Run Payroll','',"goTo('runpayroll')") + A.row('file','View Payslips','',"goTo('payslips')") + A.row('wallet','Tax Summary','',"goTo('taxes')") + A.row('chart','Reports','',"goTo('reports')") + A.row('users','Employees','',"goTo('employees')"), {i:'play'})}
+  </div>
+  <div class="adx-grid adx-g111">
+    ${A.panel('Recent Payrolls', runs.length ? runs.slice(0,5).map(r=>A.row('check', A.e(r.period)+' Payroll', `${statusPill(r.status)}<div>${A.e(r.payDate||'')}</div>`, `openPayRun('${r.id}')`)).join('') : `<div class="adx-empty">No payroll runs yet. Start your first pay run.</div>`, {i:'clock', link:['View all',"goTo('payruns')"]})}
+    ${A.panel('Employee Overview', activeEmployees.length || inactive ? A.donut([{v:activeEmployees.length,c:C.g,l:'Active'},{v:inactive,c:C.b,l:'Inactive'}], activeEmployees.length+inactive? Math.round(activeEmployees.length/(activeEmployees.length+inactive)*100)+'%' : '0%', 'Active') + deptRows.map(r=>A.hb(r.d, r.total/deptMax*100, A.short(r.total))).join('') : `<div class="adx-empty">No employees yet.</div>`, {i:'users', link:['Manage',"goTo('employees')"]})}
+    ${A.panel('Statutory Compliance', comp ? `<div class="adx-sub" style="font-size:12px;color:var(--ax-mut);margin-bottom:6px">Based on ${A.e(comp.period)} · due ${comp.dueDate.toLocaleDateString('en-KE',{day:'numeric', month:'short'})}</div>` + comp.rows.map(r=>A.row('', A.e(r.name), fmtKES(r.amount)+'<div>'+complianceBadge(comp.daysLeft, comp.remitted)+'</div>')).join('') : `<div class="adx-empty">Run and approve payroll to see remittance deadlines.</div>`, {i:'wallet'})}
+  </div>
+  </div>`;
+}
 function statusPill(status){
   const map = { Draft:'status-draft', Calculated:'status-calculated', 'Pending Approval':'status-pending', Approved:'status-approved', Posted:'status-posted', Paid:'status-paid' };
   return `<span class="status-pill ${map[status]||'status-draft'}">${status}</span>`;
@@ -1001,7 +1061,7 @@ function viewEmployees(){
   <div class="page-head">
     <div><h1>Employee Records</h1><div class="desc">${state.employees.length} employees on record · foundation for every payroll run</div></div>
     <div class="page-actions">
-      <button class="btn" onclick="importEmployees()">Import Excel</button>
+      <button class="btn" onclick="importEmployees()">Import CSV</button>
       <button class="btn" onclick="exportEmployees()">Export</button>
       <button class="btn btn-primary" onclick="openEmployeeModal()">+ Add Employee</button>
     </div>
@@ -1046,8 +1106,86 @@ function renderEmpTable(){
   if(ui.empDeptFilter) list = list.filter(e=>e.department===ui.empDeptFilter);
   document.getElementById('empTableWrap').innerHTML = employeeTableHTML(list);
 }
-function importEmployees(){ toast('Import from Excel — connect a spreadsheet to bulk-load employees.'); }
-function exportEmployees(){ toast('Employee list exported.'); }
+function parseEmployeeCSV(text){
+  const rows=[]; let row=[], cell='', quoted=false;
+  text=String(text||'').replace(/^\uFEFF/,'');
+  for(let i=0;i<text.length;i++){
+    const ch=text[i], next=text[i+1];
+    if(ch==='"' && quoted && next==='"'){cell+='"';i++;}
+    else if(ch==='"') quoted=!quoted;
+    else if(ch===',' && !quoted){row.push(cell);cell='';}
+    else if((ch==='\n'||ch==='\r')&&!quoted){if(ch==='\r'&&next==='\n')i++;row.push(cell);if(row.some(v=>String(v).trim()))rows.push(row);row=[];cell='';}
+    else cell+=ch;
+  }
+  row.push(cell);if(row.some(v=>String(v).trim()))rows.push(row);
+  return rows;
+}
+function importEmployees(){
+  let picker=document.getElementById('employeeCsvImport');
+  if(!picker){
+    picker=document.createElement('input');
+    picker.type='file'; picker.id='employeeCsvImport'; picker.accept='.csv,text/csv'; picker.hidden=true;
+    document.body.appendChild(picker);
+    picker.addEventListener('change',async()=>{
+      const file=picker.files&&picker.files[0]; if(!file)return;
+      try{
+        const rows=parseEmployeeCSV(await file.text());
+        if(rows.length<2) throw new Error('No employee records were found. Export the employee list from Books and select that CSV file.');
+        const normalize=h=>String(h||'').replace(/^\uFEFF/,'').trim().toLowerCase().replace(/[^a-z0-9]/g,'');
+        const headers=rows[0].map(normalize);
+        const col=(...names)=>{for(const n of names){const i=headers.indexOf(n);if(i>=0)return i;}return -1;};
+        const ix={
+          name:col('name','fullname','employeename'),
+          id:col('id','employeeid','empid','empno','employeenumber'),
+          position:col('position','jobtitle','title'),
+          department:col('department','dept'),
+          email:col('email','emailaddress'),
+          phone:col('phone','phonenumber','mobile'),
+          date:col('joindate','employmentdate','startdate'),
+          salary:col('salary','basicsalary','basicsalarykes','basicpay')
+        };
+        const required=['name','id','position','department','email','phone','date','salary'];
+        const missing=required.filter(k=>ix[k]<0);
+        if(missing.length) throw new Error('CSV columns do not match Books Payroll. Required columns: Name, ID, Position, Department, Email, Phone, Join Date, Salary. Missing: '+missing.join(', ')+'.');
+        const existing=new Set(state.employees.map(e=>String(e.empNo||'').trim().toLowerCase()));
+        let added=0,duplicates=0,invalid=0;
+        const importedDepartments=new Set(state.departments);
+        rows.slice(1).forEach(r=>{
+          const get=k=>String(r[ix[k]]??'').trim();
+          const name=get('name'), empNo=get('id');
+          if(!name||!empNo){invalid++;return;}
+          if(existing.has(empNo.toLowerCase())){duplicates++;return;}
+          const salaryText=get('salary').replace(/[ ,]/g,'');
+          const salary=Number(salaryText);
+          if(!Number.isFinite(salary)||salary<0){invalid++;return;}
+          const department=get('department')||'General';
+          importedDepartments.add(department);
+          state.employees.push({
+            id:uid('emp'), empNo, name, department,
+            jobTitle:get('position'), employmentDate:get('date'), basicSalary:salary,
+            email:get('email'), phone:get('phone'), bankName:'', bankAccount:'',
+            kraPin:'', nssfNo:'', shifNo:'', status:'Active', allowances:[], deductions:[], leaveBalance:21
+          });
+          existing.add(empNo.toLowerCase()); added++;
+        });
+        state.departments=Array.from(importedDepartments);
+        await saveState();
+        renderAll();
+        toast(`Books Payroll CSV imported: ${added} employee(s) added; ${duplicates} duplicate ID(s) skipped; ${invalid} invalid row(s) skipped.`);
+      }catch(err){toast('Import failed: '+(err.message||'Please check the Books Payroll CSV file.'));}
+      finally{picker.value='';}
+    });
+  }
+  picker.click();
+}
+function exportEmployees(){
+  const headers=['Name','ID','Position','Department','Email','Phone','Join Date','Salary'];
+  const cell=v=> '"'+String(v==null?'':v).replace(/"/g,'""')+'"';
+  const rows=state.employees.map(e=>[e.name,e.empNo,e.jobTitle,e.department,e.email,e.phone,e.employmentDate,e.basicSalary].map(cell).join(','));
+  const blob=new Blob(['\uFEFF'+[headers.join(','),...rows].join('\r\n')],{type:'text/csv;charset=utf-8;'});
+  const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='employees.csv';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);
+  toast('Employee CSV exported using the exact Books Payroll columns.');
+}
 
 let empModalTab='profile';
 let empModalMode='edit';
@@ -1516,8 +1654,41 @@ function viewAllowances(){
       <td class="num">${fmt(e.allowances.reduce((s,a)=>s+Number(a.amount),0))}</td></tr>`).join('') || `<tr><td colspan="3" class="empty">No allowances assigned yet.</td></tr>`}
     </tbody></table>
   </section>
+  <section class="block" style="margin-top:24px;">
+    <h2>Enter Monthly Earnings &amp; Allowances</h2>
+    <div class="hint">Books Payroll input structure: employee, month, basic pay, house allowance, transport allowance, overtime, bonus, other benefits and loan deductions.</div>
+    <div class="form-grid" style="margin-top:12px;">
+      <div class="field"><label>Employee</label><select id="acxEarnEmp"><option value="">Select Employee</option>${state.employees.map(e=>`<option value="${e.id}">${e.name} (${e.empNo})</option>`).join('')}</select></div>
+      <div class="field"><label>Month</label><input id="acxEarnMonth" type="month" value="${new Date().toISOString().slice(0,7)}"></div>
+      <div class="field"><label>Basic Pay (KES)</label><input id="acxEarnBasic" type="number" min="0" step="0.01"></div>
+      <div class="field"><label>House Allowance (KES)</label><input id="acxEarnHouse" type="number" min="0" step="0.01" value="0"></div>
+      <div class="field"><label>Transport Allowance (KES)</label><input id="acxEarnTransport" type="number" min="0" step="0.01" value="0"></div>
+      <div class="field"><label>Overtime Pay (KES)</label><input id="acxEarnOvertime" type="number" min="0" step="0.01" value="0"></div>
+      <div class="field"><label>Bonus Pay (KES)</label><input id="acxEarnBonus" type="number" min="0" step="0.01" value="0"></div>
+      <div class="field"><label>Other Benefits (KES)</label><input id="acxEarnOther" type="number" min="0" step="0.01" value="0"></div>
+      <div class="field"><label>Sacco Loan (KES)</label><input id="acxEarnSacco" type="number" min="0" step="0.01" value="0"></div>
+      <div class="field"><label>Company Loan (KES)</label><input id="acxEarnCompanyLoan" type="number" min="0" step="0.01" value="0"></div>
+      <div class="field"><label>HELB Loan (KES)</label><input id="acxEarnHelb" type="number" min="0" step="0.01" value="0"></div>
+      <div class="field"><label>Other Loan (KES)</label><input id="acxEarnOtherLoan" type="number" min="0" step="0.01" value="0"></div>
+    </div>
+    <div style="display:flex;gap:8px;margin-top:12px;"><button class="btn btn-primary" onclick="savePayrollEarningInput()">Save Earnings</button><button class="btn" onclick="resetPayrollEarningInput()">Clear</button></div>
+    <table class="grid" style="margin-top:16px;"><thead><tr><th>Month</th><th>Employee</th><th>Basic</th><th>House</th><th>Transport</th><th>Overtime</th><th>Bonus</th><th>Other</th><th>Gross</th><th>Loans</th><th>Actions</th></tr></thead><tbody>
+    ${(state.earnings||[]).slice().sort((a,b)=>String(b.month).localeCompare(String(a.month))).map((r,i)=>{const emp=state.employees.find(e=>e.id===r.empID);return `<tr><td>${ymLabel(r.month)}</td><td>${emp?emp.name:r.empID}</td><td>${fmt(r.basicPay)}</td><td>${fmt(r.houseAllowance)}</td><td>${fmt(r.transportAllowance)}</td><td>${fmt(r.overtimePay)}</td><td>${fmt(r.bonusPay)}</td><td>${fmt(r.otherBenefits)}</td><td>${fmt(r.grossPay)}</td><td>${fmt(r.totalLoanDeductions)}</td><td><button class="btn btn-sm btn-ghost" onclick="deletePayrollEarningInput('${r.id}')">Delete</button></td></tr>`}).join('')||'<tr><td colspan="11" class="empty">No monthly earnings entered yet.</td></tr>'}
+    </tbody></table>
+  </section>
   ${booksEarningsSection()}`;
 }
+async function savePayrollEarningInput(){
+  const val=id=>Number(document.getElementById(id)?.value||0), empID=document.getElementById('acxEarnEmp')?.value, month=document.getElementById('acxEarnMonth')?.value;
+  if(!empID||!month){toast('Select an employee and month.');return;}
+  const emp=state.employees.find(e=>e.id===empID); if(!emp){toast('Employee not found.');return;}
+  const r={id:uid('earn'),empID,month,basicPay:val('acxEarnBasic')||Number(emp.basicSalary||0),houseAllowance:val('acxEarnHouse'),transportAllowance:val('acxEarnTransport'),overtimePay:val('acxEarnOvertime'),bonusPay:val('acxEarnBonus'),otherBenefits:val('acxEarnOther'),saccoLoan:val('acxEarnSacco'),companyLoan:val('acxEarnCompanyLoan'),helbLoan:val('acxEarnHelb'),otherLoan:val('acxEarnOtherLoan'),status:'approved'};
+  r.grossPay=r.basicPay+r.houseAllowance+r.transportAllowance+r.overtimePay+r.bonusPay+r.otherBenefits; r.totalLoanDeductions=r.saccoLoan+r.companyLoan+r.helbLoan+r.otherLoan;
+  state.earnings=state.earnings||[]; const idx=state.earnings.findIndex(x=>x.empID===empID&&x.month===month); if(idx>=0) state.earnings[idx]={...r,id:state.earnings[idx].id}; else state.earnings.push(r);
+  await saveState(); renderAll(); toast('Monthly earnings saved and available to the payroll run.');
+}
+async function deletePayrollEarningInput(id){if(!confirm('Delete this monthly earnings record?'))return;state.earnings=(state.earnings||[]).filter(r=>r.id!==id);await saveState();renderAll();}
+function resetPayrollEarningInput(){['acxEarnEmp','acxEarnBasic','acxEarnHouse','acxEarnTransport','acxEarnOvertime','acxEarnBonus','acxEarnOther','acxEarnSacco','acxEarnCompanyLoan','acxEarnHelb','acxEarnOtherLoan'].forEach(id=>{const e=document.getElementById(id);if(e)e.value=id==='acxEarnEmp'?'':0;});}
 function bkEmpName(id){ const e = state.employees.find(x=>booksIdsOf(x).indexOf(String(id))>-1); return e ? e.name : String(id); }
 function booksEarningsSection(){
   const all = (booksPay().earnings||[]).filter(r=>r && (r.status||'approved')==='approved');
