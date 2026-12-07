@@ -988,61 +988,153 @@ function deltaHTML(cur, prev){
   const up = pct>0;
   return `<div class="delta ${up?'up':'down'}">${up?'▲':'▼'} ${Math.abs(pct).toFixed(1)}% vs last run</div>`;
 }
-function viewDashboard(){
-  const activeEmployees = state.employees.filter(e=>e.status==='Active');
-  const runs = [...state.payRuns].sort((a,b)=>b.createdAt-a.createdAt);
-  const latest = runs[0];
-  const prev = runs[1];
-  const gross = latest ? latest.totals.gross : 0;
-  const net = latest ? latest.totals.net : 0;
-  const paye = latest ? latest.totals.paye : 0;
-  const nssfShif = latest ? latest.totals.nssf + latest.totals.shif : 0;
+const DZ = (function(){
+  var P = { key: '365', from: '', to: '' }, PK = { '7': 7, '30': 30, '90': 90, '365': 365 };
+  var num = function(v){ var n = parseFloat(v); return isNaN(n) ? 0 : n; };
+  var iso = function(d){ return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  var kfmt = function(n){ n = num(n); var a = Math.abs(n); if (a >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M'; if (a >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'K'; return String(Math.round(n)); };
+  var E = function(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var inR = function(d, a, b){ d = String(d || '').slice(0, 10); return !!d && d >= a && d <= b; };
+  var pct = function(a, b){ if (!b) return a ? 100 : null; return Math.round((a - b) / b * 100); };
+  var sum = function(a, f){ return a.reduce(function(s, x){ return s + num(f(x)); }, 0); };
+  function range(){
+    var t = new Date(); t.setHours(0, 0, 0, 0); var s, e = new Date(t), n, ps, pe;
+    if (P.key === 'custom' && P.from && P.to && P.from <= P.to) { s = new Date(P.from + 'T00:00:00'); e = new Date(P.to + 'T00:00:00'); n = Math.round((e - s) / 864e5) + 1; }
+    else { if (!PK[P.key] && P.key !== 'custom') P.key = '30'; n = PK[P.key] || 30; s = new Date(t); s.setDate(t.getDate() - n + 1); }
+    pe = new Date(s); pe.setDate(s.getDate() - 1); ps = new Date(pe); ps.setDate(pe.getDate() - n + 1);
+    return { s: iso(s), e: iso(e), ps: iso(ps), pe: iso(pe), n: n, sd: s, psd: ps };
+  }
+  function series(items, valFn, from, n, B){
+    var a = new Array(B).fill(0), span = n / B;
+    items.forEach(function(it){ var d = String(it.date || '').slice(0, 10); if (!d) return; var k = Math.round((new Date(d + 'T00:00:00') - from) / 864e5); if (k < 0 || k >= n) return; a[Math.min(B - 1, Math.floor(k / span))] += valFn(it); });
+    return a;
+  }
+  function smooth(p){ var d = 'M' + p[0][0].toFixed(1) + ',' + p[0][1].toFixed(1); for (var i = 1; i < p.length; i++) { var cx = (p[i - 1][0] + p[i][0]) / 2; d += ' C' + cx.toFixed(1) + ',' + p[i - 1][1].toFixed(1) + ' ' + cx.toFixed(1) + ',' + p[i][1].toFixed(1) + ' ' + p[i][0].toFixed(1) + ',' + p[i][1].toFixed(1); } return d; }
+  function spark(items, valFn, R, color){
+    var B = Math.max(2, Math.min(10, R.n)), a = series(items, valFn, R.sd, R.n, B), mx = Math.max.apply(null, a.concat([1]));
+    var p = a.map(function(v, i){ return [i * 100 / (B - 1), 28 - v / mx * 24]; });
+    return '<svg class="dz-spark" viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true"><path d="' + smooth(p) + '" fill="none" stroke="' + color + '" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linecap="round"/></svg>';
+  }
+  function chip(a, b){
+    var p = pct(a, b);
+    if (p === null) return '<span class="dz-chip flat"><i class="dz-i">–</i> 0%</span>';
+    return '<span class="dz-chip ' + (p < 0 ? 'down' : 'up') + '"><i class="dz-i">' + (p < 0 ? '▼' : '▲') + '</i> ' + (p > 0 ? '+' : '') + p + '%</span>';
+  }
+  function chart(items, valFn, R){
+    var B = Math.max(2, Math.min(12, R.n)), span = R.n / B;
+    var cu = series(items, valFn, R.sd, R.n, B), pv = series(items, valFn, R.psd, R.n, B);
+    var raw = Math.max.apply(null, cu.concat(pv, [1])), step = Math.pow(10, Math.floor(Math.log10(raw / 4 || 1))), mx = Math.ceil(raw / 4 / step) * step * 4;
+    var W = 640, H = 250, L = 48, Bm = 28, T = 14, RR = 14, pw = W - L - RR, ph = H - Bm - T, g = '', lab = '', hit = '';
+    for (var t = 0; t <= 4; t++) { var y = T + ph - ph * t / 4; g += '<line x1="' + L + '" x2="' + (W - RR) + '" y1="' + y + '" y2="' + y + '" class="dz-gl"/><text x="' + (L - 8) + '" y="' + (y + 4) + '" text-anchor="end" class="dz-ax">' + kfmt(mx * t / 4) + '</text>'; }
+    var X = function(i){ return L + i * pw / (B - 1); }, Y = function(v){ return T + ph - ph * v / mx; };
+    var pc = cu.map(function(v, i){ return [X(i), Y(v)]; }), pp = pv.map(function(v, i){ return [X(i), Y(v)]; }), every = Math.ceil(B / 6);
+    for (var i = 0; i < B; i++) {
+      var d0 = new Date(R.sd); d0.setDate(d0.getDate() + Math.floor(i * span));
+      var l = R.n <= 62 ? d0.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : d0.toLocaleDateString('en-GB', { month: 'short' });
+      if (i % every === 0) lab += '<text x="' + X(i) + '" y="' + (H - 8) + '" text-anchor="middle" class="dz-ax">' + l + '</text>';
+      hit += '<circle cx="' + pc[i][0].toFixed(1) + '" cy="' + pc[i][1].toFixed(1) + '" r="11" fill="transparent"><title>' + l + ': KES ' + kfmt(cu[i]) + '</title></circle>';
+    }
+    var last = pc[B - 1], base = T + ph, curve = smooth(pc);
+    return '<svg viewBox="0 0 ' + W + ' ' + H + '" class="dz-chart" role="img" aria-label="Gross payroll, this period against the previous one"><defs><linearGradient id="dzg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c8f135" stop-opacity=".7"/><stop offset="1" stop-color="#c8f135" stop-opacity="0"/></linearGradient></defs>' + g + lab +
+      '<path d="' + smooth(pp) + '" fill="none" class="dz-prev" stroke-width="2" stroke-dasharray="5 5" stroke-linecap="round"/>' +
+      '<path d="' + curve + ' L' + last[0].toFixed(1) + ',' + base + ' L' + pc[0][0].toFixed(1) + ',' + base + ' Z" fill="url(#dzg)"/>' +
+      '<path d="' + curve + '" fill="none" class="dz-cur" stroke-width="2.6" stroke-linecap="round"/>' +
+      '<circle cx="' + last[0].toFixed(1) + '" cy="' + last[1].toFixed(1) + '" r="6" fill="#c8f135" class="dz-dot" stroke-width="2.5"/>' + hit + '</svg>';
+  }
+  function rb(go){ return 'onclick="' + go + '" role="button" tabindex="0" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();this.click()}"'; }
+  function nav(v){ return "goTo('" + v + "')"; }
+  function card(title, sub, link, body, cls){
+    return '<section class="dz-card ' + (cls || '') + '"><header class="dz-ch"><div><h3>' + title + '</h3>' + (sub ? '<p>' + sub + '</p>' : '') + '</div>' + (link ? '<button class="dz-go" aria-label="' + link[1] + '" title="' + link[1] + '" onclick="' + nav(link[0]) + '"><i class="dz-i">↗</i></button>' : '') + '</header>' + body + '</section>';
+  }
+  function css(){
+    if (document.getElementById('dzStyle')) return;
+    var l = document.createElement('link'); l.id = 'dzFonts'; l.rel = 'stylesheet'; l.href = 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Instrument+Serif:ital@1&display=swap'; document.head.appendChild(l);
+    var s = document.createElement('style'); s.id = 'dzStyle'; s.textContent = ":root{--dz-lime:#c8f135;--dz-lime2:#b4e61d;--dz-ink:#111312;--dz-mut:#6d716a;--dz-card:#fff;--dz-bd:#e6e6e1;--dz-bg:#f3f3f0;--dz-chip:#f1f1ed}\nhtml[data-theme=dark]{--dz-ink:#f1f3ec;--dz-mut:#9ba293;--dz-card:#1b2520;--dz-bd:#2c3a33;--dz-bg:#121b17;--dz-chip:#26332c}\n#view:has(.dz){background:var(--dz-bg);border-radius:24px;padding:4px}\n.dz{font-family:Inter,system-ui,-apple-system,\"Segoe UI\",Roboto,sans-serif;color:var(--dz-ink);max-width:1500px;margin:0 auto}.dz *{box-sizing:border-box}.dz h1,.dz h2,.dz h3,.dz p,.dz b,.dz small,.dz span,.dz button,.dz input,.dz div{font-family:inherit}.dz button{cursor:pointer}.dz-head h1 em{font-family:\"Instrument Serif\",Georgia,serif}\n.dz-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin:4px 0 22px}\n.dz-eye{display:flex;align-items:center;gap:8px;font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--dz-mut);margin-bottom:10px}.dz-eye i{width:7px;height:7px;border-radius:50%;background:#2fb344;box-shadow:0 0 0 3px rgba(47,179,68,.2)}\n.dz-head h1{margin:0;font-size:clamp(30px,4.2vw,46px);font-weight:600;letter-spacing:-.035em;line-height:1.05}.dz-head h1 em{font-family:\"Instrument Serif\",Georgia,serif;font-style:italic;font-weight:400;letter-spacing:-.01em;font-size:1.08em}\n.dz-head p{margin:10px 0 0;font-size:14px;color:var(--dz-mut)}\n.dz-hr{display:flex;align-items:center;gap:10px;flex-wrap:wrap}\n.dz-range{display:flex;align-items:center;gap:2px}.dz-range button{border:0;background:transparent;color:var(--dz-mut);font-size:12.5px;font-weight:600;padding:8px 13px;border-radius:999px;transition:background .15s,color .15s}.dz-range button:hover{color:var(--dz-ink)}.dz-range button.on{background:var(--dz-ink);color:var(--dz-card)}\n.dz-btn{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--dz-bd);background:var(--dz-card);color:var(--dz-ink);font-size:13px;font-weight:600;padding:10px 16px;border-radius:999px;transition:filter .15s,transform .15s}.dz-btn:hover{filter:brightness(.97)}.dz-btn.lime{background:var(--dz-lime);border-color:var(--dz-lime);color:#111312}.dz-btn.lime:hover{background:var(--dz-lime2);filter:none}\n.dz-cust{display:flex;gap:8px;align-items:center;margin:-10px 0 18px;font-size:13px;color:var(--dz-mut)}.dz-cust input{padding:7px 10px;border:1px solid var(--dz-bd);border-radius:10px;background:var(--dz-card);color:var(--dz-ink)}\n.dz-kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}\n.dz-kpi,.dz-card{background:var(--dz-card);border:1px solid var(--dz-bd);border-radius:24px;min-width:0}\n.dz-kpi{position:relative;overflow:hidden;padding:18px 20px 16px;min-height:170px;display:flex;flex-direction:column}\n.dz-kpi.lime{background:linear-gradient(150deg,#d9fa56,#bdea22);border-color:transparent;color:#111312}\n.dz-kh{display:flex;align-items:center;gap:10px}.dz-ic{width:34px;height:34px;border-radius:50%;background:var(--dz-chip);display:inline-flex;align-items:center;justify-content:center;font-size:14px;flex:none}.dz-kpi.lime .dz-ic{background:#111312;color:var(--dz-lime)}\n.dz-kl{font-size:13px;font-weight:500;color:var(--dz-mut);flex:1}.dz-kpi.lime .dz-kl{color:rgba(17,19,18,.7)}\n.dz-go{width:30px;height:30px;border-radius:50%;border:0;background:var(--dz-chip);color:var(--dz-ink);display:inline-flex;align-items:center;justify-content:center;font-size:12px;flex:none;transition:transform .15s}.dz-go i{transform:none}.dz-go:hover{transform:scale(1.08)}.dz-kpi.lime .dz-go{background:rgba(17,19,18,.1);color:#111312}\n.dz-kv{font-size:clamp(26px,2.6vw,34px);font-weight:700;letter-spacing:-.035em;margin:18px 0 10px;line-height:1.05;position:relative;z-index:1}.dz-cu{font-size:.46em;font-weight:600;letter-spacing:0;margin-right:5px;opacity:.65;vertical-align:.5em}\n.dz-kf{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:auto;position:relative;z-index:1}.dz-kf small{font-size:12px;color:var(--dz-mut)}.dz-kpi.lime .dz-kf small{color:rgba(17,19,18,.65)}.dz-kf small .dz-cu{font-size:1em;vertical-align:0;margin-right:3px}\n.dz-spark{position:absolute;right:18px;top:62px;width:34%;height:34px;opacity:.9}\n.dz-chip{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:700;padding:3px 9px;border-radius:999px;white-space:nowrap}.dz-chip.up{background:#e3f6c5;color:#2c6b0f}.dz-chip.down{background:#fde5e2;color:#b4301f}.dz-chip.flat{background:var(--dz-chip);color:var(--dz-mut)}.dz-kpi.lime .dz-chip{background:rgba(17,19,18,.12);color:#111312}\nhtml[data-theme=dark] .dz-chip.up{background:#26401a;color:#b6ea85}html[data-theme=dark] .dz-chip.down{background:#4a2420;color:#f1a79c}\n.dz-g{display:grid;gap:16px;margin-top:16px}.dz-g.a{grid-template-columns:2fr 1fr}.dz-g.b{grid-template-columns:repeat(3,1fr)}.dz-g.c{grid-template-columns:1.2fr 1fr}\n.dz-card{padding:20px 22px}.dz-ch{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:14px}.dz-ch h3{margin:0;font-size:16px;font-weight:600;letter-spacing:-.01em}.dz-ch p{margin:5px 0 0;font-size:12.5px;color:var(--dz-mut);display:flex;align-items:center;gap:8px;flex-wrap:wrap}\n.dz-big{font-size:22px;font-weight:700;letter-spacing:-.03em;color:var(--dz-ink)}.dz-big .dz-cu{font-size:.55em}\n.dz-key{display:inline-flex;align-items:center;gap:6px;font-size:12px;margin-left:6px}.dz-key i{width:14px;height:3px;border-radius:2px;background:var(--dz-ink);display:inline-block;margin-left:8px}.dz-key i:first-child{margin-left:0}.dz-key i.prev{background:repeating-linear-gradient(90deg,#b9bcb3 0 4px,transparent 4px 8px)}\n.dz-chart{width:100%;height:auto;display:block}.dz-gl{stroke:var(--dz-bd)}.dz-ax{font-size:10.5px;fill:var(--dz-mut);font-family:Inter,system-ui,sans-serif}.dz-cur{stroke:var(--dz-ink)}.dz-prev{stroke:#b9bcb3}.dz-dot{stroke:var(--dz-ink)}\n.dz-card.dark{background:#111413;border-color:#111413;color:#f4f5ef}.dz-card.dark .dz-ch p{color:#9da398}.dz-card.dark .dz-go{background:rgba(255,255,255,.12);color:#fff}\nhtml[data-theme=dark] .dz-card.dark{background:#0b100e;border-color:#2c3a33}\n.dz-stg{display:flex;flex-direction:column;gap:14px}.dz-st{display:flex;justify-content:space-between;align-items:baseline;font-size:13px;margin-bottom:6px;color:#c9cdc2}.dz-st b{color:#fff;font-size:14px;font-weight:600}.dz-st small{font-weight:400;font-size:11.5px;color:#9da398;margin-left:8px}\n.dz-bar{height:8px;border-radius:99px;background:rgba(255,255,255,.1);overflow:hidden}.dz-bar i{display:block;height:100%;border-radius:99px;background:var(--dz-lime)}.dz-bar.sm{height:6px;margin-top:7px;background:var(--dz-chip)}.dz-bar.sm i{background:var(--dz-ink)}\n.dz-conv{display:flex;align-items:baseline;gap:10px;margin-top:20px;padding-top:16px;border-top:1px solid rgba(255,255,255,.12);font-size:13px;color:#c9cdc2}.dz-conv b{font-size:24px;font-weight:700;color:var(--dz-lime);letter-spacing:-.03em}.dz-conv small{margin-left:auto;font-size:12px;color:#9da398}\n.dz-row{display:flex;align-items:center;gap:12px;padding:11px 0;border-top:1px solid var(--dz-bd);min-width:0}.dz-ch+.dz-row{border-top:0;padding-top:0}.dz-row[role=button]{cursor:pointer;border-radius:10px}.dz-row[role=button]:hover{background:var(--dz-chip)}\n.dz-ri{width:36px;height:36px;border-radius:50%;background:var(--dz-chip);display:inline-flex;align-items:center;justify-content:center;font-size:14px;flex:none}\n.dz-rm{flex:1;min-width:0}.dz-rm b{display:block;font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.dz-rm small{display:block;font-size:12px;color:var(--dz-mut);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n.dz-rr{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none}.dz-rr b{font-size:13px;font-weight:700}\n.dz-date{width:44px;height:44px;border-radius:12px;background:var(--dz-chip);text-align:center;flex:none;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.1}.dz-date small{font-size:10px;font-weight:600;color:var(--dz-mut);text-transform:uppercase;letter-spacing:.05em}.dz-date b{font-size:17px;font-weight:700}\n.dz-av{width:38px;height:38px;border-radius:50%;background:var(--dz-lime);color:#111312;font-size:13px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;flex:none}\n.dz-tag,.dz-card .dx-pill{font-size:11.5px;padding:3px 10px;border-radius:999px;font-weight:600;white-space:nowrap}.dz-tag{background:#e3f6c5;color:#2c6b0f}.dz-tag.kCall,.dz-tag.kEmail,.dz-tag.soon{background:#e3f0fd;color:#1565c0}.dz-tag.kTask{background:#fff1d6;color:#9a5b00}.dz-tag.over{background:#fde5e2;color:#b4301f}.dz-tag.today{background:#fff1d6;color:#9a5b00}\n.dz-card .dx-pill.p{background:#fff1d6;color:#9a5b00}.dz-card .dx-pill.n{background:#efe4f8;color:#7b3fa0}.dz-card .dx-pill.q{background:#e3f0fd;color:#1565c0}.dz-card .dx-pill.w{background:#e3f6c5;color:#2c6b0f}.dz-card .dx-pill.l{background:#fde5e2;color:#b4301f}\nhtml[data-theme=dark] .dz-tag,html[data-theme=dark] .dz-card .dx-pill{filter:brightness(.92)}\n.dz-empty{color:var(--dz-mut);font-size:13px;padding:10px 0}\n.dz-ai{display:flex;align-items:center;gap:16px}.dz-ai>div{flex:1;min-width:0}.dz-ai h3{margin:0 0 6px;font-size:18px;font-weight:600;letter-spacing:-.02em}.dz-ai p{margin:0;font-size:13px;line-height:1.5;color:var(--dz-mut)}.dz-bot{width:56px;height:56px;border-radius:18px;background:var(--dz-ink);color:var(--dz-lime);font-size:22px;display:flex;align-items:center;justify-content:center;flex:none}\n.dz :focus-visible{outline:2px solid var(--dz-ink);outline-offset:2px}html[data-theme=dark] .dz :focus-visible{outline-color:var(--dz-lime)}\n@media(max-width:1180px){.dz-kpis{grid-template-columns:repeat(2,1fr)}.dz-g.b{grid-template-columns:1fr 1fr}.dz-g.b>:last-child{grid-column:1/-1}}\n@media(max-width:1000px){.dz-g.a,.dz-g.c{grid-template-columns:1fr}}\n@media(max-width:720px){.dz-kpis,.dz-g.b{grid-template-columns:1fr}.dz-hr{width:100%}.dz-range{width:100%;overflow-x:auto}.dz-card{padding:16px}.dz-ai{flex-wrap:wrap}.dz-btn.lime[onclick^=dxAI]{width:100%;justify-content:center}.dz-spark{width:34%}}\n.dz-i{font-style:normal;font-weight:700;line-height:1}.dz-ic .dz-i{font-size:15px}.dz-chip .dz-i{font-size:9px}.dz-go .dz-i{font-size:14px}.dz-btn .dz-i{font-size:15px}"; document.head.appendChild(s);
+  }
 
-  const currentPeriodLabel = new Date().toLocaleString('en-KE',{month:'long', year:'numeric'});
-  const hasCurrentRun = runs.some(r=>r.period===currentPeriodLabel);
-  const pendingApproval = runs.filter(r=>r.status==='Approved');
-  const pendingPayment = runs.filter(r=>r.status==='Posted');
-  const missingBank = activeEmployees.filter(e=>!e.bankAccount||!e.kraPin);
 
-  const alerts = [];
-  if(!hasCurrentRun) alerts.push({warn:true, txt:`Payroll for <b>${currentPeriodLabel}</b> hasn't been run yet.`, action:`goTo('runpayroll')`, actionLabel:'Run it now'});
-  if(ui.activeRunDraft && ['Draft','Calculated'].includes(ui.activeRunDraft.status)) alerts.push({warn:false, txt:`A payroll run for <b>${ui.activeRunDraft.period}</b> is saved as a draft, not yet approved.`, action:`goTo('runpayroll')`, actionLabel:'Continue'});
-  pendingApproval.forEach(r=>alerts.push({warn:false, txt:`<b>${r.period}</b> is approved and waiting to be posted to the ledger.`, action:`ui.openRunId='${r.id}'; goTo('payruns')`, actionLabel:'Post now'}));
-  pendingPayment.forEach(r=>alerts.push({warn:false, txt:`<b>${r.period}</b> is posted and waiting to be marked as paid.`, action:`ui.openRunId='${r.id}'; goTo('payruns')`, actionLabel:'Mark paid'}));
-  if(missingBank.length) alerts.push({warn:false, txt:`<b>${missingBank.length}</b> active employee${missingBank.length>1?'s are':' is'} missing bank details or a KRA PIN.`, action:`goTo('employees')`, actionLabel:'Review'});
-  if(activeEmployees.length===0) alerts.push({warn:true, txt:`No active employees on record yet — add your first employee to get started.`, action:`goTo('employees')`, actionLabel:'Add employee'});
+  function render(){
+    css();
+    var R = range();
+    var runsAll = state.payRuns.slice();
+    var u = (typeof CURRENT_USER !== 'undefined' && CURRENT_USER) || {};
+    var first = String(u.name || '').trim().split(/\s+/)[0] || 'there', co = (state.company && state.company.name) || u.company || 'your company';
+    var money = function(n){ return '<span class="dz-cu">KES</span>' + kfmt(n); };
+    var T = function(r, k){ return num((r.totals || {})[k]); };
+    var gross = function(r){ return T(r, 'gross'); }, net = function(r){ return T(r, 'net'); }, ded = function(r){ return gross(r) - net(r); };
+    var runsIn = runsAll.filter(function(r){ return inR(r.payDate, R.s, R.e); }), runsPrev = runsAll.filter(function(r){ return inR(r.payDate, R.ps, R.pe); });
+    var gIn = sum(runsIn, gross), gPrev = sum(runsPrev, gross), nIn = sum(runsIn, net), nPrev = sum(runsPrev, net), dIn = sum(runsIn, ded), dPrev = sum(runsPrev, ded);
+    var activeEmps = state.employees.filter(function(e){ return e.status === 'Active'; }), inactive = state.employees.length - activeEmps.length;
+    var label = P.key === '7' ? 'over the last 7 days' : P.key === '30' ? 'over the last 30 days' : P.key === '90' ? 'over the last 90 days' : P.key === 'custom' && P.from && P.to ? 'from ' + P.from + ' to ' + P.to : 'over the last 12 months';
+    var hr = new Date().getHours(), greet = hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
+    var dstr = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+    var dated = function(rows, f){ return rows.map(function(r){ return { date: r.payDate, v: f(r) }; }); };
+    var id = function(x){ return x.v; };
 
-  const trendRuns = runs.slice(0,6).reverse();
-  const A = ADX, C = A.C;
-  const ded = r => (r.totals.gross||0) - (r.totals.net||0);
-  const mon = r => String(r.period||'').split(' ')[0].slice(0,3);
-  const comp = complianceItems();
-  const inactive = state.employees.length - activeEmployees.length;
-  const deptRows = state.departments.map(d=>({d, total: activeEmployees.filter(e=>e.department===d).reduce((s,e)=>s+(e.basicSalary||0),0)})).filter(r=>r.total>0);
-  const deptMax = Math.max(1, ...deptRows.map(r=>r.total));
-  const k = (i,c,l,v,d)=>A.kpi({i,c,l,v,d});
-  const lastDed = latest ? ded(latest) : 0, prevDed = prev ? ded(prev) : 0;
-  const today = new Date().toLocaleDateString('en-KE',{weekday:'long', day:'numeric', month:'long', year:'numeric'});
-  return `<div class="adx-wrap">
-  ${A.head('cash','Payroll Dashboard', greetingWord()+' — '+state.company.name+' · '+today, `<button class="adx-btn pri" onclick="goTo('runpayroll')">+ Run Payroll</button><button class="adx-btn" onclick="openEmployeeModal()">+ Add Employee</button>`)}
-  ${alerts.length? `<div class="adx-alerts">${alerts.map(a=>`<div class="adx-al ${a.warn?'w':''}"><span>${a.txt}</span><button class="adx-btn" onclick="${a.action}">${a.actionLabel}</button></div>`).join('')}</div>` : ''}
-  <div class="adx-grid adx-g4">
-    ${k('users','','Total Employees', activeEmployees.length, `<div class="adx-d fl">${inactive} inactive</div>`)}
-    ${k('cash','b', latest? latest.period+' Payroll':'Monthly Payroll', A.short(gross), A.delta(gross, prev&&prev.totals.gross, 'vs last run'))}
-    ${k('wallet','','Net Salaries', A.short(net), A.delta(net, prev&&prev.totals.net, 'vs last run'))}
-    ${k('file','p','Deductions', A.short(lastDed), A.delta(lastDed, prevDed, 'vs last run'))}
-  </div>
-  <div class="adx-grid adx-g21">
-    ${A.panel('Payroll Trend', trendRuns.length ? A.leg([['Net Salary',C.g],['Deductions',C.b]]) + A.bars(trendRuns.map(r=>({l:mon(r), v:[r.totals.net||0, ded(r)]})), [C.g, C.b]) : `<div class="adx-empty">Run payroll to start building a trend.</div>`, {i:'chart'})}
-    ${A.panel('Payroll Actions', A.row('play','Run Payroll','',"goTo('runpayroll')") + A.row('file','View Payslips','',"goTo('payslips')") + A.row('wallet','Tax Summary','',"goTo('taxes')") + A.row('chart','Reports','',"goTo('reports')") + A.row('users','Employees','',"goTo('employees')"), {i:'play'})}
-  </div>
-  <div class="adx-grid adx-g111">
-    ${A.panel('Recent Payrolls', runs.length ? runs.slice(0,5).map(r=>A.row('check', A.e(r.period)+' Payroll', `${statusPill(r.status)}<div>${A.e(r.payDate||'')}</div>`, `openPayRun('${r.id}')`)).join('') : `<div class="adx-empty">No payroll runs yet. Start your first pay run.</div>`, {i:'clock', link:['View all',"goTo('payruns')"]})}
-    ${A.panel('Employee Overview', activeEmployees.length || inactive ? A.donut([{v:activeEmployees.length,c:C.g,l:'Active'},{v:inactive,c:C.b,l:'Inactive'}], activeEmployees.length+inactive? Math.round(activeEmployees.length/(activeEmployees.length+inactive)*100)+'%' : '0%', 'Active') + deptRows.map(r=>A.hb(r.d, r.total/deptMax*100, A.short(r.total))).join('') : `<div class="adx-empty">No employees yet.</div>`, {i:'users', link:['Manage',"goTo('employees')"]})}
-    ${A.panel('Statutory Compliance', comp ? `<div class="adx-sub" style="font-size:12px;color:var(--ax-mut);margin-bottom:6px">Based on ${A.e(comp.period)} · due ${comp.dueDate.toLocaleDateString('en-KE',{day:'numeric', month:'short'})}</div>` + comp.rows.map(r=>A.row('', A.e(r.name), fmtKES(r.amount)+'<div>'+complianceBadge(comp.daysLeft, comp.remitted)+'</div>')).join('') : `<div class="adx-empty">Run and approve payroll to see remittance deadlines.</div>`, {i:'wallet'})}
-  </div>
-  </div>`;
-}
+    var runs = runsAll.slice().sort(function(a, b){ return (b.createdAt || 0) - (a.createdAt || 0); });
+    var pendingApproval = runs.filter(function(r){ return r.status === 'Approved'; }), pendingPayment = runs.filter(function(r){ return r.status === 'Posted'; });
+    var missingBank = activeEmps.filter(function(e){ return !e.bankAccount || !e.kraPin; });
+    var curLabel = new Date().toLocaleString('en-KE', { month: 'long', year: 'numeric' });
+    var hasCurrent = runs.some(function(r){ return r.period === curLabel; });
+    var alerts = [];
+    if (!hasCurrent) alerts.push(['Run payroll for ' + curLabel, 'Not run yet', "goTo('runpayroll')", 'over']);
+    if (ui.activeRunDraft && ['Draft', 'Calculated'].indexOf(ui.activeRunDraft.status) > -1) alerts.push([ui.activeRunDraft.period + ' is a saved draft', 'Continue the run', "goTo('runpayroll')", 'today']);
+    pendingApproval.forEach(function(r){ alerts.push([r.period + ' is approved', 'Post to the ledger', "ui.openRunId='" + r.id + "'; goTo('payruns')", 'soon']); });
+    pendingPayment.forEach(function(r){ alerts.push([r.period + ' is posted', 'Mark as paid', "ui.openRunId='" + r.id + "'; goTo('payruns')", 'soon']); });
+    if (missingBank.length) alerts.push([missingBank.length + ' employee' + (missingBank.length > 1 ? 's' : '') + ' missing details', 'Bank account or KRA PIN', "goTo('employees')", 'today']);
+    if (!activeEmps.length) alerts.push(['No active employees yet', 'Add your first employee', "openEmployeeModal()", 'over']);
+
+    var kpi = function(o){
+      return '<div class="dz-kpi' + (o.lime ? ' lime' : '') + '"><div class="dz-kh"><span class="dz-ic"><i class="dz-i">' + o.icon + '</i></span><span class="dz-kl">' + o.label + '</span><button class="dz-go" aria-label="Open ' + o.label + '" onclick="' + nav(o.go) + '"><i class="dz-i">↗</i></button></div><div class="dz-kv">' + o.value + '</div><div class="dz-kf">' + o.chip + '<small>' + o.sub + '</small></div>' + (o.spark || '') + '</div>';
+    };
+    var kpis = '<div class="dz-kpis">' +
+      kpi({ lime: 1, icon: '$', label: 'Gross payroll', go: 'payruns', value: money(gIn), chip: chip(gIn, gPrev), sub: runsIn.length + ' pay run' + (runsIn.length === 1 ? '' : 's'), spark: spark(dated(runsAll, gross), id, R, '#111') }) +
+      kpi({ icon: '✓', label: 'Net salaries', go: 'payslips', value: money(nIn), chip: chip(nIn, nPrev), sub: gIn ? Math.round(nIn / gIn * 100) + '% of gross' : 'take-home pay', spark: spark(dated(runsAll, net), id, R, '#2e9e47') }) +
+      kpi({ icon: '−', label: 'Deductions', go: 'taxes', value: money(dIn), chip: chip(dIn, dPrev), sub: 'PAYE, NSSF, SHIF & levy', spark: spark(dated(runsAll, ded), id, R, '#2f80ed') }) +
+      kpi({ icon: '#', label: 'Active employees', go: 'employees', value: String(activeEmps.length), chip: '<span class="dz-chip flat"><i class="dz-i">–</i> ' + inactive + ' inactive</span>', sub: state.employees.length + ' on record' }) + '</div>';
+
+    var rev = card('Gross payroll', '<b class="dz-big">' + money(gIn) + '</b> ' + chip(gIn, gPrev) + ' <span class="dz-key"><i class="cur"></i>This period <i class="prev"></i>Previous</span>', ['payruns', 'Open pay runs'], chart(dated(runsAll, gross), id, R), 'rev');
+
+    var parts = [['PAYE', sum(runsIn, function(r){ return T(r, 'paye'); })], ['NSSF', sum(runsIn, function(r){ return T(r, 'nssf'); })], ['SHIF', sum(runsIn, function(r){ return T(r, 'shif'); })], ['Housing Levy', sum(runsIn, function(r){ return T(r, 'housingLevy'); })], ['Other deductions', sum(runsIn, function(r){ return T(r, 'otherDeductions'); })]].filter(function(x){ return x[1] > 0; });
+    var pmax = Math.max.apply(null, parts.map(function(x){ return x[1]; }).concat([1])), share = gIn ? Math.round(nIn / gIn * 100) : 0;
+    var catPanel = card('Deductions breakdown', parts.length ? 'Where deductions go in this period' : 'No payroll in this period', ['taxes', 'View tax summary'],
+      '<div class="dz-stg">' + (parts.length ? parts.map(function(x){ return '<div class="dz-sr"><div class="dz-st"><span>' + E(x[0]) + '</span><b>KES ' + kfmt(x[1]) + '</b></div><div class="dz-bar"><i style="width:' + Math.max(4, Math.round(x[1] / pmax * 100)) + '%"></i></div></div>'; }).join('') : '<div class="dz-empty" style="color:#9da398">Run payroll to see deductions here.</div>') + '</div>' +
+      '<div class="dz-conv"><span>Take-home</span><b>' + share + '%</b><small>of gross in this period</small></div>', 'dark');
+
+    var tagOf = function(s){ return s === 'Paid' ? ['Paid', ''] : s === 'Posted' || s === 'Approved' ? [s, 'soon'] : s === 'Pending Approval' ? ['Pending', 'today'] : [s || 'Draft', 'soon']; };
+    var ra = card('Recent payrolls', 'Latest pay runs', ['payruns', 'View all'], runs.length ? runs.slice(0, 5).map(function(r){
+      var t = tagOf(r.status);
+      return '<div class="dz-row" ' + rb("openPayRun('" + r.id + "')") + '><span class="dz-av">' + E(String(r.period || '?').slice(0, 3).toUpperCase()) + '</span><div class="dz-rm"><b>' + E(r.period) + ' payroll</b><small>' + E(r.payDate || '') + ' · ' + ((r.lines || []).length || '') + (r.lines ? ' employees' : '') + '</small></div><div class="dz-rr"><b>KES ' + kfmt(net(r)) + '</b><span class="dz-tag ' + t[1] + '">' + E(t[0]) + '</span></div></div>';
+    }).join('') : '<div class="dz-empty">No payroll runs yet. Start your first pay run.</div>');
+
+    var pa = card('Needs attention', alerts.length + (alerts.length === 1 ? ' item' : ' items'), ['runpayroll', 'Run payroll'], alerts.length ? alerts.slice(0, 5).map(function(a){
+      return '<div class="dz-row" ' + rb(a[2]) + '><div class="dz-rm"><b>' + E(a[0]) + '</b><small>' + E(a[1]) + '</small></div><div class="dz-rr"><span class="dz-tag ' + a[3] + '">Open</span></div></div>';
+    }).join('') : '<div class="dz-empty">Everything is up to date.</div>');
+
+    var comp = complianceItems();
+    var sa = card('Statutory compliance', comp ? 'Based on ' + E(comp.period) + ' · due ' + comp.dueDate.toLocaleDateString('en-KE', { day: 'numeric', month: 'short' }) : 'Remittance deadlines', ['taxes', 'View taxes'], comp ? comp.rows.map(function(r){
+      return '<div class="dz-row"><div class="dz-rm"><b>' + E(r.name) + '</b></div><div class="dz-rr"><b>KES ' + kfmt(r.amount) + '</b>' + complianceBadge(comp.daysLeft, comp.remitted) + '</div></div>';
+    }).join('') : '<div class="dz-empty">Run and approve payroll to see remittance deadlines.</div>');
+
+    var oa = card('Overview', 'Everything in one glance', null, [['employees', 'Active employees', activeEmps.length], ['employees', 'Departments', state.departments.length], ['payruns', 'Pay runs', runsAll.length], ['payslips', 'Payslips issued', runsAll.reduce(function(s, r){ return s + (r.lines || []).length; }, 0)]].map(function(o){
+      return '<div class="dz-row" ' + rb(nav(o[0])) + '><div class="dz-rm"><b>' + o[1] + '</b></div><div class="dz-rr"><b>' + o[2] + '</b></div></div>';
+    }).join(''));
+    var qa = card('Quick actions', 'Jump straight to the job', null, [[nav('runpayroll'), 'Run payroll'], ['openEmployeeModal()', 'Add employee'], [nav('payslips'), 'View payslips'], [nav('reports'), 'Open reports']].map(function(o){
+      return '<div class="dz-row" ' + rb(o[0]) + '><div class="dz-rm"><b>' + o[1] + '</b></div><span class="dz-go"><i class="dz-i">↗</i></span></div>';
+    }).join(''));
+
+    var pills = [['7', '7D'], ['30', '30D'], ['90', '90D'], ['365', '12M'], ['custom', 'Custom']].map(function(s){ return '<button class="' + (P.key === s[0] ? 'on' : '') + '" aria-pressed="' + (P.key === s[0]) + '" onclick="DZ.p(\'' + s[0] + '\')">' + s[1] + '</button>'; }).join('');
+    var cust = P.key === 'custom' ? '<div class="dz-cust"><input type="date" id="dzFrom" aria-label="From date" value="' + P.from + '" onchange="DZ.c()"><span>to</span><input type="date" id="dzTo" aria-label="To date" value="' + P.to + '" onchange="DZ.c()"></div>' : '';
+    return '<div class="dz"><div class="dz-head"><div class="dz-hl"><div class="dz-eye"><i></i>' + E(dstr) + ' · ' + activeEmps.length + ' employees</div><h1>' + greet + ', <em>' + E(first) + '</em></h1><p>Here\'s how payroll is moving at ' + E(co) + ' ' + label + '.</p></div>' +
+      '<div class="dz-hr"><div class="dz-range" role="group" aria-label="Period">' + pills + '</div><button class="dz-btn" onclick="openEmployeeModal()">+ Add employee</button><button class="dz-btn lime" onclick="goTo(\'runpayroll\')"><i class="dz-i">+</i> Run payroll</button></div></div>' + cust + kpis +
+      '<div class="dz-g a">' + rev + catPanel + '</div><div class="dz-g b">' + ra + pa + sa + '</div><div class="dz-g c">' + oa + qa + '</div></div>';
+  }
+  return { html: render,
+    p: function(k){ P.key = k; if (k !== 'custom') { P.from = P.to = ''; } renderAll(); },
+    c: function(){ P.from = (document.getElementById('dzFrom') || {}).value || ''; P.to = (document.getElementById('dzTo') || {}).value || ''; if (P.from && P.to) renderAll(); } };
+})();
+
+function viewDashboard(){ return DZ.html(); }
 function statusPill(status){
   const map = { Draft:'status-draft', Calculated:'status-calculated', 'Pending Approval':'status-pending', Approved:'status-approved', Posted:'status-posted', Paid:'status-paid' };
   return `<span class="status-pill ${map[status]||'status-draft'}">${status}</span>`;
