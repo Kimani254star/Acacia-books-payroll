@@ -13,3 +13,8 @@
 - index.html still loaded the landing page from acacia-books.vercel.app (404 DEPLOYMENT_NOT_FOUND) over the whole app. It is removed now, so the app's own home page with Log in / Create account shows.
 - The dashboard now shows full amounts (for example KES 166,000,000 instead of 166M) in the cards, lists and panels. Chart axis labels stay short (K / M). Card numbers are slightly smaller and the trend lines are a faint background so long figures fit.
 - Files changed: index.html, script.js, sw.js (cache v6).
+
+## Dashboard period filter
+- The 7D/30D/90D/12M/Custom pills on the Payroll dashboard are now a dropdown: This financial year, Last financial year, Year to date, This month, Last month, This quarter, Last quarter, Last 30 days, Last 90 days, Last 12 months, This week, Today, All time, Custom range. From/To dates beside it show the selected range; editing them switches to Custom range.
+- Financial year starts in October unless state.settings.fiscalStartMonth (1-12) or fiscalYear (month name) is set; quarters follow the financial year. Default stays Last 12 months.
+- Files changed: script.js (DZ dashboard), sw.js (cache bump).
