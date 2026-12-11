@@ -451,7 +451,7 @@
     if (APP !== 'payroll') return false;
     var d = db(), R = reg('run'), any = false;
     (d.payRuns || []).forEach(function (run) {
-      if (!run || R[run.id] || ['Approved', 'Posted', 'Paid'].indexOf(run.status) < 0) return;
+      if (!run || run._books || R[run.id] || ['Approved', 'Posted', 'Paid'].indexOf(run.status) < 0) return;
       var lines = (run.lines || []).map(function (l) {
         var e = (d.employees || []).find(function (x) { return x.id === l.employeeId; });
         return { empId: String((e && e._bk && e._bk.id) || l.empNo || l.employeeId), empNo: l.empNo || '', name: l.name || '', gross: r2(l.gross), net: r2(l.net) };
@@ -492,14 +492,12 @@
         w.AcaciaBooksData = bd; ST.extra = bd.plans.length + ' plans and ' + bd.budgets.length + ' budgets from Books are available in the project form.';
       }
       /* Payroll: Books' monthly Earnings & Allowances and Gross Pay records, kept in window.AcaciaBooksPayroll for the Payroll screens */
-      var bkPay = false, c3attendance = false;
+      var bkPay = false;
       if (APP === 'payroll') {
         var pe = [], pr = [], pa = [];
         ['earnings', 'payrollRecords', 'attendance'].forEach(function (k) { try { var v = rows[k] && JSON.parse(rows[k].value); if (typeof v === 'string') v = JSON.parse(v); if (Array.isArray(v)) { if (k === 'earnings') pe = v; else if (k === 'attendance') pa = v; else pr = v; } } catch (e) {} });
         var sg = h({ e: pe, r: pr, a: pa });
         if (!w.AcaciaBooksPayroll || w.AcaciaBooksPayroll.sig !== sg) { w.AcaciaBooksPayroll = { earnings: pe, records: pr, attendance: pa, sig: sg }; bkPay = true; }
-        /* Books attendance & leave -> Payroll Attendance & Leave (re-checked on every sync, so employees imported in this same pass are picked up too) */
-        try { if (typeof w.acxBooksAttendanceSync === 'function' && (bkPay || !w.__acxAttDone) && rows.attendance !== undefined) { w.__acxAttDone = 1; if (w.acxBooksAttendanceSync(pa)) c3attendance = true; } } catch (e) { console.warn('[acacia-bridge] books attendance', e); }
         if (bkPay) { try { if (w.acxBooksPayrollChanged) w.acxBooksPayrollChanged(); } catch (e) { console.warn('[acacia-bridge] books earnings', e); } }
       }
       var inbox = []; try { if (rows.appInbox) { var q = JSON.parse(rows.appInbox.value); if (typeof q === 'string') q = JSON.parse(q); if (Array.isArray(q)) inbox = q; } } catch (e) {}
@@ -507,7 +505,13 @@
       try { var iv = rows.invoices && JSON.parse(rows.invoices.value); if (typeof iv === 'string') iv = JSON.parse(iv); (iv || []).forEach(function (x) { if (x && x.customer) out.usedNames[low(x.customer)] = 1; }); } catch (e) {}
       if (ad.cust) c1 = await pass(u.companyId, ad.cust, ad.view || custView, rows, ad.key || 'customers', false, inbox, out);
       if (ad.inv) c2 = await pass(u.companyId, ad.inv, invView, rows, 'invoices', true, inbox, out);
-      c3 = queuePayments(ad, out); c3 = queueRuns(out) || c3; if (c3attendance) c3 = true;
+      c3 = queuePayments(ad, out); c3 = queueRuns(out) || c3;
+      /* after the employee import, on every sync, so a first sign-in does not miss attendance or processed payroll */
+      if (APP === 'payroll') {
+        [['attendance', 'acxBooksAttendanceSync'], ['payrollRecords', 'acxBooksRunsSync']].forEach(function (p) {
+          try { var v = rows[p[0]] && JSON.parse(rows[p[0]].value); if (typeof v === 'string') v = JSON.parse(v); if (Array.isArray(v) && typeof w[p[1]] === 'function' && w[p[1]](v)) c3 = true; } catch (e) { console.warn('[acacia-bridge] ' + p[0], e); }
+        });
+      }
       var keepExtra = ST.extra; ST.extra = APP === 'projects' ? keepExtra : '';
       if (APP === 'payroll') { var bp = w.AcaciaBooksPayroll || { earnings: [], records: [] }; ST.extra = bp.earnings.length ? bp.earnings.length + ' monthly earnings records and ' + bp.records.length + ' payroll records and ' + (bp.attendance || []).length + ' attendance records from Books are available.' : 'No monthly earnings received from Books yet. If Books has some, run acacia_payroll_sync.sql once in Supabase.'; if (c1) { try { if (w.acxBooksPayrollChanged) w.acxBooksPayrollChanged(); } catch (e) {} } } if (ad.afterRead) { try { c3 = ad.afterRead(rows) || c3; } catch (e) { console.warn('[acacia-bridge] accounts', e); } }
       if (out.inbox.length) {

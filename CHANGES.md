@@ -8,3 +8,8 @@
 - Employees, Run payroll, Pay runs, Payslips, Statutories, Reports, Settings are untouched.
 - Not tested against a live Supabase company: open the dashboard with real pay runs before deploying.
 - The sidebar Meet shortcut (acacia-meet.vercel.app) and the Inventory shortcut (inventory-navy-zeta.vercel.app) point at Vercel addresses; if either shows the same 404, tell me and I will repoint it.
+
+## Landing fix and full amounts (8 Dec 2026)
+- index.html still loaded the landing page from acacia-books.vercel.app (404 DEPLOYMENT_NOT_FOUND) over the whole app. It is removed now, so the app's own home page with Log in / Create account shows.
+- The dashboard now shows full amounts (for example KES 166,000,000 instead of 166M) in the cards, lists and panels. Chart axis labels stay short (K / M). Card numbers are slightly smaller and the trend lines are a faint background so long figures fit.
+- Files changed: index.html, script.js, sw.js (cache v6).
