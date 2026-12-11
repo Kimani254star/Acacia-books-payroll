@@ -1612,6 +1612,7 @@ function viewRunPayroll(){
     <button class="btn btn-gold" onclick="calculateRun()" ${emps.length===0?'disabled':''}>Calculate</button>
     <button class="btn btn-primary" onclick="approveRun()" ${!calculated?'disabled':''}>Approve Payroll</button>
   </div>
+  ${booksRecordsSection()}
   `;
 }
 function flowStrip(status){
@@ -1841,7 +1842,10 @@ async function deletePayrollEarningInput(id){if(!confirm('Delete this monthly ea
 function resetPayrollEarningInput(){['acxEarnEmp','acxEarnBasic','acxEarnHouse','acxEarnTransport','acxEarnOvertime','acxEarnBonus','acxEarnOther','acxEarnSacco','acxEarnCompanyLoan','acxEarnHelb','acxEarnOtherLoan'].forEach(id=>{const e=document.getElementById(id);if(e)e.value=id==='acxEarnEmp'?'':0;});}
 function bkEmpName(id){ const e = state.employees.find(x=>booksIdsOf(x).indexOf(String(id))>-1); return e ? e.name : String(id); }
 function booksEarningsSection(){
-  const all = (booksPay().earnings||[]).filter(r=>r && (r.status||'approved')==='approved');
+  const all = (booksPay().earnings||[]).filter(Boolean);
+  /* months processed in Books without a saved earnings entry still show, from the processed record */
+  const have = new Set(all.map(r=>r.empID+'|'+(r.month||'')));
+  (booksPay().records||[]).forEach(r=>{ if(r && !have.has(r.empID+'|'+(r.month||''))) all.push({empID:r.empID, month:r.month, basicPay:null, grossPay:r.gross, totalLoanDeductions:r.loanDeductions, status:'processed'}); });
   const months = [...new Set(all.map(r=>r.month||''))].sort().reverse();
   const sel = ui.bkEarnMonth || '';
   const rows = all.filter(r=>!sel || (r.month||'')===sel)
@@ -1854,11 +1858,22 @@ function booksEarningsSection(){
     ${all.length ? `<div style="margin-bottom:8px;"><label style="margin-right:6px;">Month</label><select onchange="ui.bkEarnMonth=this.value; renderAll();"><option value="">All months</option>${months.map(m=>`<option value="${m}" ${m===sel?'selected':''}>${m?ymLabel(m):'Every month (no month set)'}</option>`).join('')}</select></div>` : ''}
     <table class="grid"><thead><tr><th>Month</th><th>Employee</th><th class="num">Basic</th><th class="num">House</th><th class="num">Transport</th><th class="num">Overtime</th><th class="num">Bonus</th><th class="num">Other</th><th class="num">Gross</th><th class="num">Loans</th></tr></thead>
     <tbody>
-    ${rows.map(r=>`<tr><td>${r.month?ymLabel(r.month):'Every month'}</td><td class="row-name">${bkEmpName(r.empID)}</td><td class="num">${fmt(r.basicPay)}</td><td class="num">${fmt(r.houseAllowance)}</td><td class="num">${fmt(r.transportAllowance)}</td><td class="num">${fmt(r.overtimePay)}</td><td class="num">${fmt(r.bonusPay)}</td><td class="num">${fmt(r.otherBenefits)}</td><td class="num" style="font-weight:700;">${fmt(r.grossPay)}</td><td class="num">${fmt(r.totalLoanDeductions)}</td></tr>`).join('') || `<tr><td colspan="10" class="empty">No earnings received from Books yet.</td></tr>`}
+    ${rows.map(r=>`<tr><td>${r.month?ymLabel(r.month):'Every month'}</td><td class="row-name">${bkEmpName(r.empID)}${r.status==='draft'?' <span class="status-pill status-draft">Draft in Books</span>':''}</td><td class="num">${r.status==='processed'?'—':fmt(r.basicPay)}</td><td class="num">${r.status==='processed'?'—':fmt(r.houseAllowance)}</td><td class="num">${r.status==='processed'?'—':fmt(r.transportAllowance)}</td><td class="num">${r.status==='processed'?'—':fmt(r.overtimePay)}</td><td class="num">${r.status==='processed'?'—':fmt(r.bonusPay)}</td><td class="num">${r.status==='processed'?'—':fmt(r.otherBenefits)}</td><td class="num" style="font-weight:700;">${fmt(r.grossPay)}</td><td class="num">${fmt(r.totalLoanDeductions)}</td></tr>`).join('') || `<tr><td colspan="10" class="empty">No earnings received from Books yet.</td></tr>`}
     </tbody>
     ${rows.length?`<tfoot><tr style="font-weight:700; background:var(--paper-alt);"><td colspan="8">Total</td><td class="num">${fmt(tot.gross)}</td><td class="num">${fmt(tot.loans)}</td></tr></tfoot>`:''}
     </table>
   </section>`;
+}
+function booksStatutorySection(){
+  const by = {};
+  (booksPay().records||[]).forEach(r=>{ if(!r||!r.month) return; const t = by[r.month] = by[r.month] || {emps:0,paye:0,nssf:0,shif:0,housing:0,nita:0};
+    t.emps++; ['paye','nssf','shif','housing','nita'].forEach(k=>t[k]+=Number(r[k])||0); });
+  const months = Object.keys(by).sort().reverse();
+  if(!months.length) return '';
+  return `<section class="block" style="margin-top:24px;"><h2>Statutory Deductions from Books</h2>
+    <table class="grid"><thead><tr><th>Month</th><th class="num">Employees</th><th class="num">PAYE</th><th class="num">NSSF</th><th class="num">SHIF</th><th class="num">Housing Levy</th><th class="num">NITA</th></tr></thead><tbody>
+    ${months.map(m=>{const t=by[m]; return `<tr><td>${ymLabel(m)}</td><td class="num">${t.emps}</td><td class="num">${fmt(t.paye)}</td><td class="num">${fmt(t.nssf)}</td><td class="num">${fmt(t.shif)}</td><td class="num">${fmt(t.housing)}</td><td class="num">${fmt(t.nita)}</td></tr>`;}).join('')}
+    </tbody></table></section>`;
 }
 function booksRecordsSection(){
   const rec = (booksPay().records||[]).filter(Boolean)
@@ -1944,6 +1959,7 @@ function viewTaxes(){
   const s = state.statutory;
   return `
   <div class="page-head"><div><h1>Statutory Deductions</h1><div class="desc">These configurable rules drive the automatic payroll calculation engine. Update when KRA, NSSF or SHIF regulations change.</div></div></div>
+  ${booksStatutorySection()}
 
   <section class="block">
     <h2>PAYE — Monthly Tax Bands</h2>

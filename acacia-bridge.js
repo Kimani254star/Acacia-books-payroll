@@ -475,6 +475,14 @@
     try {
       var rows = {}, res = await w.AcaciaCloud.rpc('acx_books_read', { p_company: u.companyId, p_keys: readKeys() });
       (res || []).forEach(function (r) { rows[r.key] = r; });
+      /* the read function may not return every payroll key (older SQL): fetch the missing ones from Books' company rows */
+      if (APP === 'payroll' && w.AcaciaCloud.req) {
+        var miss = ['employees', 'earnings', 'payrollRecords', 'attendance'].filter(function (k) { return !rows[k]; });
+        if (miss.length) { try {
+          var rs = await w.AcaciaCloud.req('company_state?select=key,value,updated_at&company_id=eq.' + encodeURIComponent(u.companyId) + '&key=in.(' + miss.join(',') + ')');
+          if (rs.ok) (await rs.json()).forEach(function (r) { if (typeof r.value !== 'string') r.value = JSON.stringify(r.value); rows[r.key] = r; });
+        } catch (e) { console.warn('[acacia-bridge] direct read', e); } }
+      }
       if (APP === 'projects' && rows.projects) {
         try { var pj = JSON.parse(rows.projects.value); if (typeof pj === 'string') pj = JSON.parse(pj);
           if (Array.isArray(pj) && pj.some(function (x) { return x && x.id == null; })) {
